@@ -35,11 +35,14 @@ import { parseUploadedFile } from './server/documentParser.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const app = express();
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '6mb' }));
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_FILE_SIZE_BYTES },
+  limits: {
+    fileSize: MAX_FILE_SIZE_BYTES,
+    fieldSize: 5 * 1024 * 1024,
+  },
   fileFilter: (_req, file, cb) => {
     if (!isAllowedExtension(file.originalname)) {
       cb(new Error('Format file tidak didukung. Gunakan PDF, DOCX, PPTX, XLSX, TXT, CSV, MD, atau gambar (PNG/JPG/WEBP/HEIC).'));
@@ -48,6 +51,14 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+const maybeUploadSingle = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (req.is('multipart/form-data')) {
+    upload.single('file')(req, res, next);
+    return;
+  }
+  next();
+};
 
 // Health Check
 app.get('/api/health', (_req, res) => {
@@ -59,7 +70,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Process Document / OCR / Text / Topic via AI Learning Brain
-app.post('/api/ai/process-document', requireAuth, upload.single('file'), async (req: AuthRequest, res) => {
+app.post('/api/ai/process-document', requireAuth, maybeUploadSingle, async (req: AuthRequest, res) => {
   try {
     const uid = req.user!.uid;
     if (!checkRateLimit(`doc:${uid}`, 15, 60_000)) {
@@ -90,7 +101,14 @@ app.post('/api/ai/process-document', requireAuth, upload.single('file'), async (
     }
 
     if (textInput || topicInput) {
-      const combined = textInput || `Jelaskan secara menyeluruh dan terstruktur topik pembelajaran: ${topicInput}`;
+      const combined =
+        textInput.length > 0
+          ? textInput
+          : `Jelaskan secara menyeluruh, sederhana, dan terstruktur topik pembelajaran berikut: ${topicInput}`;
+      if (combined.trim().length < 2) {
+        res.status(400).json({ error: 'Teks atau topik terlalu singkat untuk diproses.' });
+        return;
+      }
       const aiResult = await processLearningDocument({
         textContent: combined,
         fileName: topicInput || 'Materi Teks',

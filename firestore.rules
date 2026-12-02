@@ -39,7 +39,19 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'tbs.takut.bgt.loh@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin']
+        )
+      );
+    }
+
+    function isStaffOrModerator() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'moderator'
       );
     }
 
@@ -66,8 +78,10 @@ service cloud.firestore {
           'gradeOrSemester', 'city', 'regency', 'province', 'bio', 'avatarUrl',
           'theme', 'role', 'xp', 'level', 'streakDays', 'longestStreak',
           'lastActiveDate', 'totalStudyMinutes', 'totalDocuments', 'totalQuizzes',
-          'onboardingCompleted', 'soundEnabled', 'hidePublicIdentity', 'diagnostic',
-          'badges', 'createdAt', 'updatedAt'
+          'onboardingCompleted', 'soundEnabled', 'hidePublicIdentity',
+          'lastDailyRewardDate', 'lastWeeklyRewardWeek',
+          'activeProfileTheme', 'ownedProfileThemes',
+          'diagnostic', 'badges', 'createdAt', 'updatedAt'
         ]) &&
         data.uid == userId &&
         isValidString(data.displayName, 1, 100) &&
@@ -87,6 +101,10 @@ service cloud.firestore {
         isValidOptionalString(data, 'avatarUrl', 500) &&
         isValidOptionalString(data, 'theme', 20) &&
         isValidOptionalString(data, 'lastActiveDate', 20) &&
+        isValidOptionalString(data, 'lastDailyRewardDate', 20) &&
+        isValidOptionalString(data, 'lastWeeklyRewardWeek', 20) &&
+        isValidOptionalString(data, 'activeProfileTheme', 64) &&
+        isValidBoundedList(data, 'ownedProfileThemes', 40) &&
         (!('longestStreak' in data) || (data.longestStreak is int && data.longestStreak >= 0)) &&
         (!('totalStudyMinutes' in data) || (data.totalStudyMinutes is int && data.totalStudyMinutes >= 0)) &&
         (!('totalDocuments' in data) || (data.totalDocuments is int && data.totalDocuments >= 0)) &&
@@ -129,6 +147,28 @@ service cloud.firestore {
         (!('badgesCount' in data) || (data.badgesCount is int && data.badgesCount >= 0)) &&
         isValidString(data.level, 1, 40) &&
         data.isPublic is bool &&
+        isValidOptionalString(data, 'avatarUrl', 500) &&
+        isValidOptionalString(data, 'city', 80) &&
+        isValidOptionalString(data, 'regency', 80) &&
+        isValidOptionalString(data, 'province', 80) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminLeaderboardEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'role', 'xp', 'level', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'displayName', 'avatarUrl', 'city', 'regency', 'province',
+          'role', 'xp', 'weeklyXp', 'monthlyXp', 'level', 'badgesCount', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        isValidString(data.username, 2, 40) &&
+        isValidOptionalString(data, 'displayName', 100) &&
+        data.role in ['admin', 'super_admin'] &&
+        data.xp is int && data.xp >= 0 &&
+        (!('weeklyXp' in data) || (data.weeklyXp is int && data.weeklyXp >= 0)) &&
+        (!('monthlyXp' in data) || (data.monthlyXp is int && data.monthlyXp >= 0)) &&
+        (!('badgesCount' in data) || (data.badgesCount is int && data.badgesCount >= 0)) &&
+        isValidString(data.level, 1, 40) &&
         isValidOptionalString(data, 'avatarUrl', 500) &&
         isValidOptionalString(data, 'city', 80) &&
         isValidOptionalString(data, 'regency', 80) &&
@@ -307,11 +347,12 @@ service cloud.firestore {
 
     function isValidCommunityRoom(data) {
       return data.keys().hasAll(['slug', 'name', 'subject', 'isPublic', 'createdAt']) &&
-        data.keys().hasOnly(['slug', 'name', 'subject', 'description', 'isPublic', 'createdAt']) &&
+        data.keys().hasOnly(['slug', 'name', 'subject', 'description', 'avatarUrl', 'isPublic', 'createdAt']) &&
         isValidString(data.slug, 1, 64) &&
         isValidString(data.name, 1, 100) &&
         isValidString(data.subject, 1, 80) &&
         isValidOptionalString(data, 'description', 300) &&
+        isValidOptionalString(data, 'avatarUrl', 150000) &&
         data.isPublic is bool &&
         data.createdAt is timestamp;
     }
@@ -319,19 +360,42 @@ service cloud.firestore {
     function isValidCommunityMessage(data, roomId) {
       return data.keys().hasAll(['uid', 'roomId', 'authorName', 'content', 'isAiAssistant', 'isDeleted', 'likesCount', 'createdAt']) &&
         data.keys().hasOnly([
-          'uid', 'roomId', 'authorName', 'authorLevel', 'content',
-          'replyToId', 'isAiAssistant', 'isDeleted', 'likesCount', 'createdAt'
+          'uid', 'roomId', 'authorName', 'authorLevel', 'authorAvatarUrl', 'authorProfileTheme',
+          'content', 'replyToId', 'isAiAssistant', 'isDeleted', 'likesCount', 'createdAt'
         ]) &&
         data.roomId == roomId &&
         isValidString(data.uid, 1, 128) &&
         isValidString(data.authorName, 1, 80) &&
         isValidOptionalString(data, 'authorLevel', 40) &&
+        isValidOptionalString(data, 'authorAvatarUrl', 500) &&
+        isValidOptionalString(data, 'authorProfileTheme', 64) &&
         isValidString(data.content, 1, 3000) &&
         isValidOptionalString(data, 'replyToId', 128) &&
         data.isAiAssistant is bool &&
         data.isDeleted is bool &&
         data.likesCount is int && data.likesCount >= 0 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidCommunityPoll(data, roomId) {
+      return data.keys().hasAll(['roomId', 'createdByUid', 'question', 'options', 'isOpen', 'createdAt']) &&
+        data.keys().hasOnly(['roomId', 'createdByUid', 'question', 'description', 'options', 'isOpen', 'createdAt']) &&
+        data.roomId == roomId &&
+        isValidString(data.createdByUid, 1, 128) &&
+        isValidString(data.question, 3, 300) &&
+        isValidOptionalString(data, 'description', 500) &&
+        data.options is list && data.options.size() >= 2 && data.options.size() <= 6 &&
+        data.options[0] is string &&
+        data.isOpen is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPollVote(data, userId) {
+      return data.keys().hasAll(['uid', 'optionIndex', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'optionIndex', 'updatedAt']) &&
+        data.uid == userId &&
+        data.optionIndex is int && data.optionIndex >= 0 && data.optionIndex <= 7 &&
+        data.updatedAt is timestamp;
     }
 
     function isValidMessageReport(data) {
@@ -361,11 +425,25 @@ service cloud.firestore {
 
     function isValidAnnouncement(data) {
       return data.keys().hasAll(['title', 'body', 'kind', 'isPublished', 'createdAt']) &&
-        data.keys().hasOnly(['title', 'body', 'kind', 'isPublished', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'body', 'kind', 'pollQuestion', 'pollOptions', 'isPublished', 'createdAt']) &&
         isValidString(data.title, 1, 200) &&
         isValidString(data.body, 1, 4000) &&
-        data.kind in ['announcement', 'faq'] &&
+        data.kind in ['announcement', 'faq', 'update_poll'] &&
+        isValidOptionalString(data, 'pollQuestion', 300) &&
+        isValidBoundedList(data, 'pollOptions', 8) &&
         data.isPublished is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminLetter(data) {
+      return data.keys().hasAll(['uid', 'senderName', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'senderName', 'senderUsername', 'subject', 'message', 'status', 'createdAt']) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.senderName, 1, 100) &&
+        isValidOptionalString(data, 'senderUsername', 40) &&
+        isValidString(data.subject, 2, 160) &&
+        isValidString(data.message, 5, 3000) &&
+        data.status in ['unread', 'read'] &&
         data.createdAt is timestamp;
     }
 
@@ -411,6 +489,8 @@ service cloud.firestore {
               'xp', 'level', 'streakDays', 'longestStreak', 'lastActiveDate',
               'totalStudyMinutes', 'totalDocuments', 'totalQuizzes',
               'onboardingCompleted', 'soundEnabled', 'hidePublicIdentity',
+              'lastDailyRewardDate', 'lastWeeklyRewardWeek',
+              'activeProfileTheme', 'ownedProfileThemes',
               'diagnostic', 'badges', 'updatedAt'
             ])
           )
@@ -590,14 +670,16 @@ service cloud.firestore {
       }
     }
 
-    // --- Public-Safe Regional Leaderboard ---
+    // --- Public-Safe Regional Leaderboard (Learners Only; Admins Excluded) ---
     match /leaderboardEntries/{userId} {
       allow get: if isValidId(userId) && (existing().isPublic == true || isOwner(userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.isPublic == true || resource.data.uid == request.auth.uid || isAdmin());
-      allow create: if isValidId(userId) && isVerified() && isOwner(userId) &&
+      allow create: if isValidId(userId) && isVerified() &&
+        ((isOwner(userId) && !isAdmin()) || (isAdmin() && !exists(/databases/$(database)/documents/admins/$(userId)))) &&
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin()) &&
+      allow update: if isValidId(userId) && isVerified() &&
+        ((isOwner(userId) && !isAdmin()) || (isAdmin() && !exists(/databases/$(database)/documents/admins/$(userId)))) &&
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time &&
@@ -606,6 +688,24 @@ service cloud.firestore {
           'xp', 'weeklyXp', 'monthlyXp', 'level', 'badgesCount', 'isPublic', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin());
+    }
+
+    // --- Separate Admin Leaderboard (Visible Only to Admins & Moderators) ---
+    match /adminLeaderboardEntries/{userId} {
+      allow get: if isValidId(userId) && isStaffOrModerator();
+      allow list: if isStaffOrModerator();
+      allow create: if isValidId(userId) && isAdmin() &&
+        isValidAdminLeaderboardEntry(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isAdmin() &&
+        isValidAdminLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'displayName', 'avatarUrl', 'city', 'regency', 'province',
+          'role', 'xp', 'weeklyXp', 'monthlyXp', 'level', 'badgesCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isAdmin();
     }
 
     // --- Verifiable Certificates ---
@@ -622,14 +722,14 @@ service cloud.firestore {
     // --- Community Rooms & Discussions ---
     match /communityRooms/{roomId} {
       allow get: if isValidId(roomId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.isPublic == true;
+      allow list: if isSignedIn() && (resource.data.isPublic == true || isAdmin());
       allow create: if isValidId(roomId) && isVerified() &&
         isValidCommunityRoom(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if isValidId(roomId) && isAdmin() &&
         isValidCommunityRoom(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'isPublic']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'avatarUrl', 'isPublic']);
       allow delete: if isValidId(roomId) && isAdmin();
 
       match /messages/{messageId} {
@@ -653,6 +753,30 @@ service cloud.firestore {
           );
         allow delete: if isValidId(roomId) && isValidId(messageId) && isVerified() &&
           (existing().uid == request.auth.uid || isAdmin());
+      }
+
+      match /polls/{pollId} {
+        allow get: if isValidId(roomId) && isValidId(pollId) && isSignedIn();
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId) && isValidId(pollId) && isAdmin() &&
+          isValidCommunityPoll(incoming(), roomId) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(roomId) && isValidId(pollId) && isAdmin() &&
+          isValidCommunityPoll(incoming(), roomId) &&
+          incoming().roomId == existing().roomId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['question', 'description', 'options', 'isOpen']);
+        allow delete: if isValidId(roomId) && isValidId(pollId) && isAdmin();
+
+        match /votes/{userId} {
+          allow get: if isValidId(roomId) && isValidId(pollId) && isValidId(userId) && isSignedIn();
+          allow list: if isSignedIn() && resource.data.optionIndex >= 0;
+          allow create, update: if isValidId(roomId) && isValidId(pollId) && isValidId(userId) &&
+            isVerified() && isOwner(userId) &&
+            isValidPollVote(incoming(), userId) &&
+            incoming().updatedAt == request.time;
+          allow delete: if isValidId(roomId) && isValidId(pollId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        }
       }
     }
 
@@ -686,12 +810,39 @@ service cloud.firestore {
       allow delete: if isValidId(reviewId) && isVerified() && (existing().uid == request.auth.uid || isAdmin());
     }
 
-    // --- Announcements & FAQs ---
+    // --- Announcements, FAQs & Info Update Polls ---
     match /announcements/{annId} {
       allow get: if isValidId(annId) && (existing().isPublished == true || isAdmin());
       allow list: if resource.data.isPublished == true || isAdmin();
       allow create, update: if isValidId(annId) && isAdmin() && isValidAnnouncement(incoming());
       allow delete: if isValidId(annId) && isAdmin();
+
+      match /votes/{userId} {
+        allow get: if isValidId(annId) && isValidId(userId) && isSignedIn();
+        allow list: if isSignedIn() && resource.data.optionIndex >= 0;
+        allow create, update: if isValidId(annId) && isValidId(userId) &&
+          isVerified() && isOwner(userId) &&
+          isValidPollVote(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(annId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // --- Private Letters for Admin (Readable Strictly by Admin Only) ---
+    match /adminLetters/{letterId} {
+      allow get: if isValidId(letterId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(letterId) && isVerified() &&
+        isValidAdminLetter(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'unread' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(letterId) && isAdmin() &&
+        isValidAdminLetter(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(letterId) && isAdmin();
     }
 
     // --- Admin Audit Logs ---

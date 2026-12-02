@@ -71,6 +71,10 @@ export interface UserProfile {
   onboardingCompleted: boolean;
   soundEnabled?: boolean;
   hidePublicIdentity?: boolean;
+  lastDailyRewardDate?: string;
+  lastWeeklyRewardWeek?: string;
+  activeProfileTheme?: string;
+  ownedProfileThemes?: string[];
   diagnostic?: LearningDiagnostic;
   badges?: string[];
   createdAt?: unknown;
@@ -254,6 +258,23 @@ export interface LeaderboardEntry {
   updatedAt?: unknown;
 }
 
+export interface AdminLeaderboardEntry {
+  uid: string;
+  username: string;
+  displayName?: string;
+  avatarUrl?: string;
+  city?: string;
+  regency?: string;
+  province?: string;
+  role: 'admin' | 'super_admin';
+  xp: number;
+  weeklyXp?: number;
+  monthlyXp?: number;
+  level: string;
+  badgesCount?: number;
+  updatedAt?: unknown;
+}
+
 export interface CertificateRecord {
   certId: string;
   uid: string;
@@ -271,6 +292,7 @@ export interface CommunityRoom {
   name: string;
   subject: string;
   description?: string;
+  avatarUrl?: string;
   isPublic: boolean;
   createdAt?: unknown;
 }
@@ -281,12 +303,31 @@ export interface CommunityMessage {
   roomId: string;
   authorName: string;
   authorLevel?: string;
+  authorAvatarUrl?: string;
+  authorProfileTheme?: string;
   content: string;
   replyToId?: string;
   isAiAssistant: boolean;
   isDeleted: boolean;
   likesCount: number;
   createdAt?: unknown;
+}
+
+export interface CommunityPoll {
+  id: string;
+  roomId: string;
+  createdByUid: string;
+  question: string;
+  description?: string;
+  options: string[];
+  isOpen: boolean;
+  createdAt?: unknown;
+}
+
+export interface PollVote {
+  uid: string;
+  optionIndex: number;
+  updatedAt?: unknown;
 }
 
 export interface ReviewItem {
@@ -306,7 +347,20 @@ export interface AnnouncementItem {
   id: string;
   title: string;
   body: string;
-  kind: 'announcement' | 'faq';
+  kind: 'announcement' | 'faq' | 'update_poll';
+  pollQuestion?: string;
+  pollOptions?: string[];
   isPublished: boolean;
+  createdAt?: unknown;
+}
+
+export interface AdminLetter {
+  id: string;
+  uid: string;
+  senderName: string;
+  senderUsername?: string;
+  subject: string;
+  message: string;
+  status: 'unread' | 'read';
   createdAt?: unknown;
 }

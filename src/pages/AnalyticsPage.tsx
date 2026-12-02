@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BarChart3, Loader2, Sparkles, TrendingUp } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { BkuyLoader } from '../components/BkuyLoader';
 import { readApiJson } from '../lib/api';
 import type {
   AiMemoryItem,
@@ -224,7 +225,17 @@ export function AnalyticsPage({
           </button>
         </div>
 
-        {report && (
+        {loadingReport ? (
+          <BkuyLoader
+            variant="compact"
+            steps={[
+              'Mengumpulkan riwayat kuis & materi belajarmu...',
+              'Menganalisis bagian yang sudah dikuasai & yang perlu dilatih...',
+              'Menyusun rekomendasi langkah belajar berikutnya...',
+            ]}
+            subtitle="AI Learning Report"
+          />
+        ) : report && (
           <div className="space-y-5 pt-2">
             <div className="bk-surface-elevated rounded-2xl p-5 space-y-2">
               <h3 className="text-sm font-semibold text-cyan-400">Ringkasan Perkembangan</h3>

@@ -24,6 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { BkuyLogo } from './BkuyLogo';
+import { ThemedAvatar } from './ThemedAvatar';
 import { markNotificationRead, formatFirestoreTime } from '../lib/firestoreHelpers';
 import type { AppRoute, ThemeId, UserNotification } from '../types/belajarkuy';
 
@@ -78,13 +80,18 @@ export function DashboardLayout({
 
   const SidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="px-4 py-5 flex items-center justify-between border-b bk-border">
-        {!collapsed && (
-          <div className="min-w-0">
-            <div className="text-lg font-display font-bold bk-text-primary truncate">BelajarKuy</div>
-            <div className="text-[11px] bk-text-muted truncate">No One Is Left Behind</div>
-          </div>
-        )}
+      <div className="px-4 py-5 flex items-center justify-between gap-2 border-b bk-border">
+        <button
+          type="button"
+          onClick={() => handleSelectNav('beranda')}
+          className="min-w-0 text-left flex flex-col gap-0.5 cursor-pointer"
+          aria-label="BKUY! BelajarKuy Beranda"
+        >
+          <BkuyLogo size={collapsed ? 'xs' : 'md'} />
+          {!collapsed && (
+            <span className="text-[11px] bk-text-muted truncate">No One Is Left Behind</span>
+          )}
+        </button>
         <button
           type="button"
           aria-label={collapsed ? 'Perluas sidebar' : 'Perkecil sidebar'}
@@ -193,9 +200,17 @@ export function DashboardLayout({
               type="button"
               aria-label="Buka menu navigasi"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg bk-surface-elevated bk-text-primary cursor-pointer"
+              className="lg:hidden p-2 rounded-lg bk-surface-elevated bk-text-primary cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectNav('beranda')}
+              className="inline-flex items-center gap-2 pr-3 border-r bk-border shrink-0 cursor-pointer"
+              aria-label="Kembali ke Beranda BKUY!"
+            >
+              <BkuyLogo size="sm" />
             </button>
             <div className="min-w-0">
               <div className="text-base md:text-lg font-display font-bold bk-text-primary truncate">
@@ -318,8 +333,14 @@ export function DashboardLayout({
             <button
               type="button"
               onClick={() => handleSelectNav('profil')}
-              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bk-surface-elevated text-xs font-medium bk-text-primary cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-xl bk-surface-elevated text-xs font-medium bk-text-primary cursor-pointer"
             >
+              <ThemedAvatar
+                name={profile?.displayName || 'BK'}
+                avatarUrl={profile?.avatarUrl}
+                themeId={profile?.activeProfileTheme}
+                size="sm"
+              />
               <span className="truncate max-w-[120px]">{profile?.displayName}</span>
             </button>
           </div>

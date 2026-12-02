@@ -1,4 +1,10 @@
-import { GoogleGenAI, Type, type GenerateContentParameters, type GenerateContentResponse } from '@google/genai';
+import {
+  GoogleGenAI,
+  ThinkingLevel,
+  Type,
+  type GenerateContentParameters,
+  type GenerateContentResponse,
+} from '@google/genai';
 
 function createAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -11,55 +17,66 @@ function createAiClient(): GoogleGenAI {
       headers: {
         'User-Agent': 'aistudio-build',
       },
-      timeout: 55_000,
+      timeout: 45_000,
     },
   });
 }
 
-const PRIMARY_MODEL = 'gemini-3.1-flash-lite';
-const FALLBACK_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const FAST_MODEL = 'gemini-3.1-flash-lite';
 
 async function generateWithResilience(
-  params: Omit<GenerateContentParameters, 'model'>
+  params: Omit<GenerateContentParameters, 'model'>,
+  options?: { preferFastModel?: boolean }
 ): Promise<{ response: GenerateContentResponse; modelUsed: string }> {
   const ai = createAiClient();
-  const modelsToTry = [PRIMARY_MODEL, PRIMARY_MODEL, FALLBACK_MODEL];
+  const modelsToTry = options?.preferFastModel
+    ? [FAST_MODEL, PRIMARY_MODEL]
+    : [PRIMARY_MODEL, FAST_MODEL];
   let lastError: unknown;
 
   for (let i = 0; i < modelsToTry.length; i++) {
     const model = modelsToTry[i];
+    const thinkingLevel = model === FAST_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
     try {
       const response = await ai.models.generateContent({
         ...params,
         model,
+        config: {
+          ...params.config,
+          thinkingConfig: { thinkingLevel },
+        },
       });
-      return { response, modelUsed: model };
+      if (response.text && response.text.trim().length > 0) {
+        return { response, modelUsed: model };
+      }
+      lastError = new Error(`Model ${model} mengembalikan respons kosong.`);
     } catch (error) {
       lastError = error;
       const msg = error instanceof Error ? error.message : String(error);
-      const isTransient =
-        msg.includes('503') ||
-        msg.includes('504') ||
-        msg.includes('429') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('DEADLINE_EXCEEDED') ||
-        msg.includes('high demand');
+      const isAuthFailure =
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('API key not valid');
 
-      if (!isTransient || i === modelsToTry.length - 1) {
+      if (isAuthFailure || i === modelsToTry.length - 1) {
         break;
       }
-      await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
+    }
+
+    if (i < modelsToTry.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 180 * (i + 1)));
     }
   }
 
   const errMsg = lastError instanceof Error ? lastError.message : String(lastError);
-  if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED')) {
+  if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED') || errMsg.includes('API key not valid')) {
     throw new Error('Kunci Gemini API pada Settings > Secrets belum valid atau tidak aktif.');
   }
   if (errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('429')) {
     throw new Error('Kuota permintaan AI sedang padat sementara. Tunggu beberapa detik lalu coba lagi.');
   }
-  throw new Error(`Layanan AI sedang sibuk: ${errMsg.slice(0, 180)}`);
+  throw new Error(`Layanan AI gagal memproses permintaan: ${errMsg.slice(0, 220)}`);
 }
 
 function safeParseJson<T>(rawText: string | undefined, fallback: T): T {
@@ -267,19 +284,45 @@ export async function processLearningDocument(input: {
   educationLevel?: string;
 }): Promise<ProcessedDocumentPayload> {
   const start = Date.now();
+  const cleanInputText = (input.textContent || '').replace(/\0/g, '').trim();
 
   const systemInstruction = `Kamu adalah BELAJARKUY AI LEARNING BRAIN (BK-LB) untuk pelajar dan mahasiswa Indonesia (SD, SMP, SMA/SMK, Perguruan Tinggi).
-Tugasmu membaca, mengekstrak (termasuk OCR jika gambar/PDF scan), dan menyusun materi belajar yang SANGAT MUDAH DIPAHAMI dalam Bahasa Indonesia.
-ATURAN WAJIB:
-1. Bedakan kutipan isi dokumen sumber (di sourceExcerpt & references) dengan penjelasan tambahan AI (di summary & deepExplanation).
-2. Jangan mengarang fakta atau kutipan dari dokumen yang tidak ada.
-3. Susun deepExplanation secara ringkas dan runtut: (1) Inti Konsep, (2) Rumus/Aturan Kunci, (3) 1 Contoh Soal & Langkah Singkat, (4) Kesalahan yang Sering Terjadi, (5) Contoh Penerapan.
-4. Wajib isi SEMUA field JSON: minimal 3–5 konsep, 5–8 flashcards tanya-jawab, 3–4 cabang mindMap, dan 2–4 references.
-5. Sesuaikan tingkat bahasa dengan jenjang pendidikan: ${input.educationLevel || 'Umum'}.
+Tugasmu membaca materi (teks, topik, atau dokumen/gambar OCR) lalu menjelaskannya dengan BAHASA INDONESIA YANG HANGAT, SEDERHANA, TERSTRUKTUR, DAN LANGSUNG BISA DIMENGERTI oleh siswa yang baru pertama kali belajar.
+
+ATURAN KUALITAS PEMBAHASAN & RANGKUMAN:
+1. Jangan gunakan kalimat kaku/berbelit-belit seperti buku teori berat. Jika ada istilah teknis atau kata asing, langsung beri arti sederhananya dalam tanda kurung.
+2. Field "summary" (Hasil Rangkuman) WAJIB mengikuti 3 bagian jelas dengan baris kosong pemisah:
+   Inti Materi: [1–2 kalimat sederhana yang langsung menjelaskan apa isi materi ini]
+
+   Poin Penting:
+   1. [Poin pertama singkat & jelas]
+   2. [Poin kedua singkat & jelas]
+   3. [Poin ketiga singkat & jelas]
+
+   Gambaran Sederhana: [1 analogi atau contoh nyata sehari-hari di Indonesia agar langsung kebayang]
+3. Field "deepExplanation" (Pembahasan Materi) WAJIB runtut, bertahap, dan enak dibaca:
+   1. Gambaran Awal & Kenapa Ini Penting
+   [Penjelasan pembuka ringan 2–3 kalimat]
+
+   2. Penjelasan Langkah demi Langkah
+   [Uraikan inti konsep pelan-pelan dalam paragraf pendek atau poin bernomor]
+
+   3. Rumus / Aturan Kunci (Jika Ada)
+   [Tuliskan aturan atau rumus beserta arti setiap bagiannya]
+
+   4. Contoh Soal & Cara Mengerjakannya
+   [1 contoh nyata lengkap dengan langkah penyelesaian yang mudah diikuti]
+
+   5. Kesalahan yang Sering Terjadi
+   [1–2 jebakan umum beserta cara menghindarinya]
+4. Bedakan kutipan isi dokumen sumber (di sourceExcerpt & references) dengan penjelasan AI (di summary & deepExplanation). Jangan mengarang kutipan dokumen yang tidak ada.
+5. Wajib isi SEMUA field JSON: 3–5 learningObjectives, 3–5 concepts, 5–7 flashcards tanya-jawab singkat, 3–4 cabang mindMap, 2–3 references, dan 3–5 tags.
+6. Sesuaikan bahasa dengan jenjang pendidikan: ${input.educationLevel || 'Umum'}.
 ${PLAIN_READABLE_STYLE}`;
 
+  const hasBinaryAttachment = Boolean(input.fileBuffer && input.mimeType);
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-  if (input.fileBuffer && input.mimeType) {
+  if (hasBinaryAttachment && input.fileBuffer && input.mimeType) {
     parts.push({
       inlineData: {
         mimeType: input.mimeType,
@@ -288,171 +331,248 @@ ${PLAIN_READABLE_STYLE}`;
     });
   }
 
-  const promptText = input.textContent
-    ? `Analisis materi belajar berikut (Sumber: ${input.fileName || 'Input Teks'}):\n\n${input.textContent.slice(0, 45000)}`
-    : `Baca dan ekstrak seluruh teks, rumus, tabel, atau soal pada dokumen/gambar terlampir (Nama file: ${input.fileName || 'Dokumen'}) menggunakan OCR dan pemahaman visual, lalu susun paket belajar lengkap.`;
+  const promptText = cleanInputText
+    ? `Pelajari dan olah materi berikut (Sumber: ${input.fileName || 'Input Teks'}):\n\n${cleanInputText.slice(0, 45000)}`
+    : `Baca dan ekstrak seluruh teks, rumus, tabel, atau soal pada dokumen/gambar terlampir (Nama file: ${input.fileName || 'Dokumen'}) menggunakan OCR dan pemahaman visual, lalu susun paket belajar lengkap yang mudah dipahami.`;
 
-  parts.push({ text: promptText });
+  const contentsPayload = hasBinaryAttachment
+    ? { parts: [...parts, { text: promptText }] }
+    : promptText;
 
-  try {
-    const { response, modelUsed } = await generateWithResilience({
-      contents: { parts },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
+  const responseSchemaConfig = {
+    type: Type.OBJECT,
+    required: [
+      'title',
+      'subject',
+      'educationLevel',
+      'language',
+      'summary',
+      'deepExplanation',
+      'sourceExcerpt',
+      'learningObjectives',
+      'concepts',
+      'tags',
+      'flashcards',
+      'mindMap',
+      'references',
+    ],
+    properties: {
+      title: { type: Type.STRING },
+      subject: { type: Type.STRING },
+      educationLevel: { type: Type.STRING },
+      language: { type: Type.STRING },
+      summary: { type: Type.STRING },
+      deepExplanation: { type: Type.STRING },
+      sourceExcerpt: { type: Type.STRING },
+      learningObjectives: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      concepts: {
+        type: Type.ARRAY,
+        items: {
           type: Type.OBJECT,
-          required: [
-            'title',
-            'subject',
-            'educationLevel',
-            'language',
-            'summary',
-            'deepExplanation',
-            'sourceExcerpt',
-            'learningObjectives',
-            'concepts',
-            'tags',
-            'flashcards',
-            'mindMap',
-            'references',
-          ],
+          required: ['label', 'definition', 'formula', 'relatedLabels'],
           properties: {
-            title: { type: Type.STRING },
-            subject: { type: Type.STRING },
-            educationLevel: { type: Type.STRING },
-            language: { type: Type.STRING },
-            summary: { type: Type.STRING },
-            deepExplanation: { type: Type.STRING },
-            sourceExcerpt: { type: Type.STRING },
-            learningObjectives: {
+            label: { type: Type.STRING },
+            definition: { type: Type.STRING },
+            formula: { type: Type.STRING },
+            relatedLabels: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
             },
-            concepts: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                required: ['label', 'definition', 'formula', 'relatedLabels'],
-                properties: {
-                  label: { type: Type.STRING },
-                  definition: { type: Type.STRING },
-                  formula: { type: Type.STRING },
-                  relatedLabels: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                },
-              },
-            },
-            tags: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            flashcards: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                required: ['front', 'back'],
-                properties: {
-                  front: { type: Type.STRING },
-                  back: { type: Type.STRING },
-                },
-              },
-            },
-            mindMap: {
+          },
+        },
+      },
+      tags: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      flashcards: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          required: ['front', 'back'],
+          properties: {
+            front: { type: Type.STRING },
+            back: { type: Type.STRING },
+          },
+        },
+      },
+      mindMap: {
+        type: Type.OBJECT,
+        required: ['center', 'branches'],
+        properties: {
+          center: { type: Type.STRING },
+          branches: {
+            type: Type.ARRAY,
+            items: {
               type: Type.OBJECT,
-              required: ['center', 'branches'],
+              required: ['title', 'children'],
               properties: {
-                center: { type: Type.STRING },
-                branches: {
+                title: { type: Type.STRING },
+                children: {
                   type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    required: ['title', 'children'],
-                    properties: {
-                      title: { type: Type.STRING },
-                      children: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-            references: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                required: ['section', 'excerpt'],
-                properties: {
-                  section: { type: Type.STRING },
-                  excerpt: { type: Type.STRING },
+                  items: { type: Type.STRING },
                 },
               },
             },
           },
         },
       },
-    });
+      references: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          required: ['section', 'excerpt'],
+          properties: {
+            section: { type: Type.STRING },
+            excerpt: { type: Type.STRING },
+          },
+        },
+      },
+    },
+  };
 
-    const rawText = (response.text ?? '{}').trim();
-    const rawParsed = safeParseJson<Partial<ProcessedDocumentPayload>>(rawText, {});
+  try {
+    let rawText = '';
+    let modelUsed = PRIMARY_MODEL;
+    let rawParsed: Partial<ProcessedDocumentPayload> = {};
 
-    const cleanTitle = cleanReadableMathText(rawParsed.title || input.fileName || 'Materi Belajar').slice(0, 200) || 'Materi Belajar';
+    try {
+      const firstAttempt = await generateWithResilience({
+        contents: contentsPayload,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: responseSchemaConfig,
+        },
+      });
+      modelUsed = firstAttempt.modelUsed;
+      rawText = (firstAttempt.response.text ?? '{}').trim();
+      rawParsed = safeParseJson<Partial<ProcessedDocumentPayload>>(rawText, {});
+    } catch (schemaAttemptError) {
+      // Fallback without strict responseSchema (some payloads/models work more reliably with pure JSON mime type)
+      const fallbackAttempt = await generateWithResilience({
+        contents: hasBinaryAttachment
+          ? {
+              parts: [
+                ...parts,
+                {
+                  text: `${promptText}\n\nKembalikan HANYA JSON valid dengan key: title, subject, educationLevel, language, summary, deepExplanation, sourceExcerpt, learningObjectives (string[]), concepts ([{label,definition,formula,relatedLabels}]), tags (string[]), flashcards ([{front,back}]), mindMap ({center,branches:[{title,children}]}), references ([{section,excerpt}]).`,
+                },
+              ],
+            }
+          : `${promptText}\n\nKembalikan HANYA JSON valid dengan key: title, subject, educationLevel, language, summary, deepExplanation, sourceExcerpt, learningObjectives (string[]), concepts ([{label,definition,formula,relatedLabels}]), tags (string[]), flashcards ([{front,back}]), mindMap ({center,branches:[{title,children}]}), references ([{section,excerpt}]).`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      });
+      modelUsed = fallbackAttempt.modelUsed;
+      rawText = (fallbackAttempt.response.text ?? '{}').trim();
+      rawParsed = safeParseJson<Partial<ProcessedDocumentPayload>>(rawText, {});
+      if (!rawParsed.summary && !rawParsed.deepExplanation && !rawParsed.title) {
+        throw schemaAttemptError;
+      }
+    }
+
+    // If strict JSON returned empty or invalid JSON object, retry once without responseSchema
+    if (!rawParsed.summary && !rawParsed.deepExplanation) {
+      const repairAttempt = await generateWithResilience({
+        contents: `${promptText}\n\nSusun JSON valid berisi title, subject, summary, deepExplanation, learningObjectives, concepts, tags, flashcards, mindMap, references.`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      });
+      modelUsed = repairAttempt.modelUsed;
+      const repairedText = (repairAttempt.response.text ?? '{}').trim();
+      const repairedParsed = safeParseJson<Partial<ProcessedDocumentPayload>>(repairedText, {});
+      if (repairedParsed.summary || repairedParsed.deepExplanation) {
+        rawText = repairedText;
+        rawParsed = repairedParsed;
+      }
+    }
+
+    const cleanTitle =
+      cleanReadableMathText(rawParsed.title || input.fileName || 'Materi Belajar').slice(0, 200) ||
+      'Materi Belajar';
     const cleanSubject = cleanReadableMathText(rawParsed.subject || 'Umum').slice(0, 80) || 'Umum';
     const cleanDeep = cleanReadableMathText(rawParsed.deepExplanation || '');
     const cleanSummary =
       cleanReadableMathText(rawParsed.summary || '') ||
       cleanDeep.slice(0, 1500) ||
-      `Ringkasan materi pembelajaran: ${cleanTitle}.`;
+      `Inti Materi:\nMateri ini membahas ${cleanTitle} pada bidang ${cleanSubject}.`;
+
+    const normalizedConcepts = Array.isArray(rawParsed.concepts)
+      ? rawParsed.concepts
+          .filter((c) => c && typeof c.label === 'string' && c.label.trim().length > 0)
+          .map((c) => ({
+            label: cleanReadableMathText(c.label).slice(0, 120),
+            definition: cleanReadableMathText(c.definition || '').slice(0, 1000),
+            formula: cleanReadableMathText(c.formula || '').slice(0, 300),
+            relatedLabels: Array.isArray(c.relatedLabels)
+              ? c.relatedLabels.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 15)
+              : [],
+          }))
+      : [];
 
     const normalized: ProcessedDocumentPayload = {
       title: cleanTitle,
       subject: cleanSubject,
-      educationLevel: (rawParsed.educationLevel || input.educationLevel || 'Umum').trim().slice(0, 40),
-      language: (rawParsed.language || 'Indonesia').trim().slice(0, 40),
-      summary: cleanSummary,
-      deepExplanation: cleanDeep || cleanSummary,
-      sourceExcerpt: (rawParsed.sourceExcerpt || input.textContent?.slice(0, 2000) || '').trim(),
+      educationLevel: (rawParsed.educationLevel || input.educationLevel || 'Umum').trim().slice(0, 40) || 'Umum',
+      language: (rawParsed.language || 'Indonesia').trim().slice(0, 40) || 'Indonesia',
+      summary: cleanSummary.slice(0, 12000),
+      deepExplanation: (cleanDeep || cleanSummary).slice(0, 25000),
+      sourceExcerpt: (rawParsed.sourceExcerpt || cleanInputText.slice(0, 2000) || '').trim().slice(0, 15000),
       learningObjectives: Array.isArray(rawParsed.learningObjectives)
-        ? rawParsed.learningObjectives.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map(cleanReadableMathText)
-        : [],
-      concepts: Array.isArray(rawParsed.concepts)
-        ? rawParsed.concepts
-            .filter((c) => c && typeof c.label === 'string' && c.label.trim().length > 0)
-            .map((c) => ({
-              label: cleanReadableMathText(c.label).slice(0, 120),
-              definition: cleanReadableMathText(c.definition || '').slice(0, 1000),
-              formula: cleanReadableMathText(c.formula || '').slice(0, 300),
-              relatedLabels: Array.isArray(c.relatedLabels) ? c.relatedLabels.slice(0, 15) : [],
-            }))
-        : [],
+        ? rawParsed.learningObjectives
+            .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+            .map((s) => cleanReadableMathText(s).slice(0, 300))
+            .slice(0, 20)
+        : [`Memahami konsep utama ${cleanTitle}`],
+      concepts: normalizedConcepts,
       tags: Array.isArray(rawParsed.tags)
-        ? rawParsed.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        ? rawParsed.tags
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim().slice(0, 50))
+            .slice(0, 20)
         : [cleanSubject],
       flashcards: Array.isArray(rawParsed.flashcards)
         ? rawParsed.flashcards
             .filter((f) => f && f.front && f.back)
-            .map((f) => ({ front: String(f.front), back: String(f.back) }))
+            .map((f) => ({
+              front: cleanReadableMathText(String(f.front)).slice(0, 500),
+              back: cleanReadableMathText(String(f.back)).slice(0, 1000),
+            }))
+            .filter((f) => f.front && f.back)
+            .slice(0, 40)
         : [],
       mindMap:
         rawParsed.mindMap && typeof rawParsed.mindMap === 'object' && !Array.isArray(rawParsed.mindMap)
           ? {
-              center: (rawParsed.mindMap.center || cleanTitle).trim(),
+              center: cleanReadableMathText(rawParsed.mindMap.center || cleanTitle).slice(0, 160) || cleanTitle,
               branches: Array.isArray(rawParsed.mindMap.branches)
-                ? rawParsed.mindMap.branches.map((b) => ({
-                    title: String(b?.title || 'Cabang Konsep'),
-                    children: Array.isArray(b?.children) ? b.children.map(String) : [],
-                  }))
+                ? rawParsed.mindMap.branches
+                    .map((b) => ({
+                      title: cleanReadableMathText(String(b?.title || 'Cabang Konsep')).slice(0, 120),
+                      children: Array.isArray(b?.children)
+                        ? b.children.map((x) => cleanReadableMathText(String(x)).slice(0, 160)).filter(Boolean).slice(0, 15)
+                        : [],
+                    }))
+                    .slice(0, 15)
                 : [],
             }
           : { center: cleanTitle, branches: [] },
       references: Array.isArray(rawParsed.references)
         ? rawParsed.references
             .filter((r) => r && r.section && r.excerpt)
-            .map((r) => ({ section: String(r.section), excerpt: String(r.excerpt) }))
+            .map((r) => ({
+              section: cleanReadableMathText(String(r.section)).slice(0, 200),
+              excerpt: cleanReadableMathText(String(r.excerpt)).slice(0, 2000),
+            }))
+            .slice(0, 30)
         : [],
     };
 
@@ -577,91 +697,165 @@ export async function generateAdaptiveQuiz(params: {
   memoryContext?: string;
 }): Promise<GeneratedQuestion[]> {
   const start = Date.now();
+  const rawSubject = (params.subject || '').trim();
+  const isAutoSubject =
+    !rawSubject ||
+    ['umum', 'otomatis', 'sesuai topik', 'deteksi otomatis dari topik'].includes(rawSubject.toLowerCase());
+  const cleanDocContext = (params.documentContext || '').trim().slice(0, 5000);
+  const effectiveSubjectLabel = isAutoSubject ? 'Tentukan otomatis secara akurat dari Topik & Materi Sumber' : rawSubject;
 
   const systemInstruction = `Kamu adalah AI Question Generator BelajarKuy untuk pelajar dan mahasiswa Indonesia.
-Buat tepat ${params.questionCount} soal berkualitas tinggi dalam Bahasa Indonesia yang VARIATIF dalam konteks (kontekstual dengan kehidupan sehari-hari di Indonesia, Kurikulum Merdeka, atau SNBT jika relevan).
-Setiap soal wajib memiliki semua properti:
-- id unik singkat (mis. "q1", "q2")
-- questionType: salah satu dari 'multiple_choice', 'true_false', 'short_answer', 'essay'
-- difficulty: 'Mudah' | 'Sedang' | 'Sulit' | 'HOTS'
-- competency: kompetensi yang diuji
-- indicator: indikator pembelajaran
-- prompt: pertanyaan lengkap dan jelas
-- options: 4 pilihan untuk 'multiple_choice', ['Benar', 'Salah'] untuk 'true_false', atau [] untuk 'short_answer'/'essay'
-- correctAnswer: kunci jawaban tepat (untuk pilihan ganda, cocokkan persis salah satu teks di options)
-- explanation: pembahasan langkah demi langkah
-- commonMisconception: kesalahan konsep yang sering terjadi pada siswa
-- sourceReference: rujukan materi/konsep`;
+Buat tepat ${params.questionCount} soal berkualitas tinggi dalam Bahasa Indonesia yang terstruktur, singkat, jelas, dan 100% RELEVAN dengan materi siswa.
 
-  const prompt = `Mata pelajaran: ${params.subject}
-Topik: ${params.topic}
+ATURAN MUTLAK KESESUAIAN MATERI (WAJIB DIPATUHI):
+1. FOKUS PENUH PADA MATERI: Semua soal WAJIB menguji pengetahuan sesuai Mata Pelajaran, Topik (${params.topic}), dan Materi Sumber yang diberikan.
+2. LARANGAN KERAS LINTAS MAPEL:
+   - Jika topik atau materi sumber membahas IPS (Sejarah, Geografi, Ekonomi, Sosiologi, PPKn/Pendidikan Pancasila), Bahasa, IPA non-hitungan (Biologi), Seni, atau Agama, DILARANG KERAS menyelipkan soal hitungan matematika, aljabar, geometri, atau soal kuantitatif SNBT yang tidak berasal dari materi tersebut.
+   - Hanya buat soal berhitung apabila mata pelajaran/materi sumber memang membahas rumus atau perhitungan tersebut secara nyata.
+3. PRIORITAS SUMBER: Jika "Materi Sumber" tersedia, susun setiap soal langsung berdasarkan fakta, konsep, definisi, sebab-akibat, tokoh, atau peristiwa di dalam Materi Sumber tersebut.
+4. DETEKSI MAPEL OTOMATIS: Jika Mata Pelajaran belum spesifik (${effectiveSubjectLabel}), kenali bidang ilmunya langsung dari Topik dan Materi Sumber (jangan pernah menebak "Matematika" bila topiknya bukan matematika).
+5. VARIASI & RINGKAS:
+   - Jika 'essay': gunakan 'short_answer' atau 'essay' (options: []).
+   - Selain itu: dominan 'multiple_choice' (4 pilihan singkat di array options tanpa awalan huruf "A. ") dan boleh 1 soal 'true_false' (['Benar', 'Salah']).
+   - Tulis "explanation" dan "commonMisconception" secara padat (maksimal 1–2 kalimat langsung ke inti agar cepat dibaca).
+
+Setiap soal wajib memiliki semua properti:
+- id: "q1", "q2", ...
+- questionType: 'multiple_choice' | 'true_false' | 'short_answer' | 'essay'
+- difficulty: '${params.difficulty}'
+- competency: nama mapel & kompetensi singkat (mis. "IPS - Interaksi Sosial")
+- indicator: indikator singkat sesuai topik "${params.topic}"
+- prompt: pertanyaan lengkap dan jelas
+- options: 4 pilihan singkat untuk 'multiple_choice', ['Benar', 'Salah'] untuk 'true_false', atau [] untuk 'short_answer'/'essay'
+- correctAnswer: kunci jawaban tepat (sama persis dengan salah satu teks di options)
+- explanation: pembahasan inti 1–2 kalimat
+- commonMisconception: jebakan umum 1 kalimat
+- sourceReference: rujukan konsep dari materi
+${PLAIN_READABLE_STYLE}`;
+
+  const prompt = `Mata pelajaran: ${effectiveSubjectLabel}
+Topik Utama: ${params.topic}
 Jenis Kuis: ${params.quizType}
 Tingkat Kesulitan: ${params.difficulty}
 Jenjang: ${params.educationLevel || 'Umum'}
-${params.memoryContext ? `Memori kelemahan siswa:\n${params.memoryContext}` : ''}
-${params.documentContext ? `Materi Sumber:\n${params.documentContext.slice(0, 12000)}` : ''}`;
+${params.memoryContext ? `Catatan materi yang masih perlu dilatih siswa (hanya jika masih satu topik):\n${params.memoryContext}\n` : ''}${
+    cleanDocContext
+      ? `\nMATERI SUMBER WAJIB (jadikan dasar utama pembuatan seluruh ${params.questionCount} soal):\n${cleanDocContext}`
+      : `\nSusun ${params.questionCount} soal yang murni membahas topik "${params.topic}" (${effectiveSubjectLabel}).`
+  }`;
+
+  const quizSchema = {
+    type: Type.ARRAY,
+    items: {
+      type: Type.OBJECT,
+      required: [
+        'id',
+        'questionType',
+        'difficulty',
+        'competency',
+        'indicator',
+        'prompt',
+        'options',
+        'correctAnswer',
+        'explanation',
+        'commonMisconception',
+        'sourceReference',
+      ],
+      properties: {
+        id: { type: Type.STRING },
+        questionType: { type: Type.STRING },
+        difficulty: { type: Type.STRING },
+        competency: { type: Type.STRING },
+        indicator: { type: Type.STRING },
+        prompt: { type: Type.STRING },
+        options: { type: Type.ARRAY, items: { type: Type.STRING } },
+        correctAnswer: { type: Type.STRING },
+        explanation: { type: Type.STRING },
+        commonMisconception: { type: Type.STRING },
+        sourceReference: { type: Type.STRING },
+      },
+    },
+  };
 
   try {
-    const { response, modelUsed } = await generateWithResilience({
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            required: [
-              'id',
-              'questionType',
-              'difficulty',
-              'competency',
-              'indicator',
-              'prompt',
-              'options',
-              'correctAnswer',
-              'explanation',
-              'commonMisconception',
-              'sourceReference',
-            ],
-            properties: {
-              id: { type: Type.STRING },
-              questionType: { type: Type.STRING },
-              difficulty: { type: Type.STRING },
-              competency: { type: Type.STRING },
-              indicator: { type: Type.STRING },
-              prompt: { type: Type.STRING },
-              options: { type: Type.ARRAY, items: { type: Type.STRING } },
-              correctAnswer: { type: Type.STRING },
-              explanation: { type: Type.STRING },
-              commonMisconception: { type: Type.STRING },
-              sourceReference: { type: Type.STRING },
-            },
+    let raw = '[]';
+    let modelUsed = PRIMARY_MODEL;
+    let rawList: Array<Partial<GeneratedQuestion>> = [];
+
+    try {
+      const firstAttempt = await generateWithResilience(
+        {
+          contents: prompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: quizSchema,
           },
         },
-      },
-    });
+        { preferFastModel: true }
+      );
+      modelUsed = firstAttempt.modelUsed;
+      raw = (firstAttempt.response.text ?? '[]').trim();
+      rawList = safeParseJson<Array<Partial<GeneratedQuestion>>>(raw, []);
+    } catch (schemaErr) {
+      const fallbackAttempt = await generateWithResilience(
+        {
+          contents: `${prompt}\n\nKembalikan HANYA JSON Array berisi ${params.questionCount} objek soal dengan field: id, questionType, difficulty, competency, indicator, prompt, options, correctAnswer, explanation, commonMisconception, sourceReference.`,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+          },
+        },
+        { preferFastModel: true }
+      );
+      modelUsed = fallbackAttempt.modelUsed;
+      raw = (fallbackAttempt.response.text ?? '[]').trim();
+      rawList = safeParseJson<Array<Partial<GeneratedQuestion>>>(raw, []);
+      if (!Array.isArray(rawList) || rawList.length === 0) {
+        throw schemaErr;
+      }
+    }
 
-    const raw = (response.text ?? '[]').trim();
-    const rawList = safeParseJson<Array<Partial<GeneratedQuestion>>>(raw, []);
+    if (!Array.isArray(rawList) || rawList.length === 0) {
+      const retryAttempt = await generateWithResilience(
+        {
+          contents: `${prompt}\n\nKembalikan HANYA JSON Array valid berisi ${params.questionCount} soal yang sesuai topik "${params.topic}".`,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+          },
+        },
+        { preferFastModel: true }
+      );
+      modelUsed = retryAttempt.modelUsed;
+      raw = (retryAttempt.response.text ?? '[]').trim();
+      rawList = safeParseJson<Array<Partial<GeneratedQuestion>>>(raw, []);
+    }
+
     const validTypes = new Set(['multiple_choice', 'true_false', 'short_answer', 'essay']);
     const validDiffs = new Set(['Mudah', 'Sedang', 'Sulit', 'HOTS']);
 
     const questions: GeneratedQuestion[] = rawList
       .filter((q) => q && q.prompt)
-      .map((q, idx) => ({
-        id: (q.id || `q_${idx + 1}`).trim(),
-        questionType: (validTypes.has(q.questionType || '') ? q.questionType : 'multiple_choice') as GeneratedQuestion['questionType'],
-        difficulty: (validDiffs.has(q.difficulty || '') ? q.difficulty : 'Sedang') as GeneratedQuestion['difficulty'],
-        competency: q.competency || params.subject,
-        indicator: q.indicator || params.topic,
-        prompt: String(q.prompt),
-        options: Array.isArray(q.options) ? q.options.map(String) : [],
-        correctAnswer: String(q.correctAnswer || ''),
-        explanation: String(q.explanation || 'Pembahasan tersedia setelah evaluasi.'),
-        commonMisconception: String(q.commonMisconception || 'Periksa kembali langkah dasar konsep ini.'),
-        sourceReference: String(q.sourceReference || params.topic),
-      }));
+      .map((q, idx) => {
+        const cleanedOptions = Array.isArray(q.options)
+          ? q.options.map((opt) => cleanReadableMathText(String(opt)).replace(/^[A-D][.)]\s+/i, '').trim()).filter(Boolean)
+          : [];
+        const cleanedCorrect = cleanReadableMathText(String(q.correctAnswer || '')).replace(/^[A-D][.)]\s+/i, '').trim();
+        return {
+          id: (q.id || `q_${idx + 1}`).trim(),
+          questionType: (validTypes.has(q.questionType || '') ? q.questionType : 'multiple_choice') as GeneratedQuestion['questionType'],
+          difficulty: (validDiffs.has(q.difficulty || '') ? q.difficulty : 'Sedang') as GeneratedQuestion['difficulty'],
+          competency: cleanReadableMathText(String(q.competency || (isAutoSubject ? params.topic : rawSubject))),
+          indicator: cleanReadableMathText(String(q.indicator || params.topic)),
+          prompt: cleanReadableMathText(String(q.prompt)),
+          options: cleanedOptions,
+          correctAnswer: cleanedCorrect || cleanedOptions[0] || '',
+          explanation: cleanReadableMathText(String(q.explanation || 'Pembahasan tersedia setelah evaluasi.')),
+          commonMisconception: cleanReadableMathText(String(q.commonMisconception || 'Periksa kembali konsep inti materi ini.')),
+          sourceReference: cleanReadableMathText(String(q.sourceReference || params.topic)),
+        };
+      });
 
     if (!questions.length) {
       throw new Error('AI tidak menghasilkan daftar soal yang valid. Silakan coba lagi.');
@@ -719,35 +913,38 @@ export async function evaluateQuizWithDiagnosis(params: {
   }));
 
   try {
-    const { response, modelUsed } = await generateWithResilience({
-      contents: `Evaluasi hasil kuis "${params.title}" (${params.subject}):\n${JSON.stringify(summaryInput, null, 2)}`,
-      config: {
-        systemInstruction: `Kamu adalah analis pembelajaran BelajarKuy untuk pelajar Indonesia.
+    const { response, modelUsed } = await generateWithResilience(
+      {
+        contents: `Evaluasi hasil kuis "${params.title}" (${params.subject}):\n${JSON.stringify(summaryInput)}`,
+        config: {
+          systemInstruction: `Kamu adalah analis pembelajaran BelajarKuy untuk pelajar Indonesia.
 Nilai setiap jawaban (termasuk jawaban isian singkat dan essay berdasarkan makna dan ketepatan konsep, bukan sekadar kecocokan huruf persis).
-Analisis MENGAPA siswa melakukan kesalahan, konsep prasyarat apa yang sudah dikuasai vs belum dikuasai, dan susun pembaruan Memori Belajar AI yang jujur, konstruktif, dan spesifik dalam Bahasa Indonesia.`,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          required: ['score', 'correctCount', 'diagnosticFeedback', 'weakConcepts', 'memoryUpdate'],
-          properties: {
-            score: { type: Type.INTEGER },
-            correctCount: { type: Type.INTEGER },
-            diagnosticFeedback: { type: Type.STRING },
-            weakConcepts: { type: Type.ARRAY, items: { type: Type.STRING } },
-            memoryUpdate: {
-              type: Type.OBJECT,
-              required: ['topic', 'understoodConcepts', 'needsPractice', 'recommendedAction'],
-              properties: {
-                topic: { type: Type.STRING },
-                understoodConcepts: { type: Type.STRING },
-                needsPractice: { type: Type.STRING },
-                recommendedAction: { type: Type.STRING },
+Analisis singkat (2–3 kalimat jelas) mengapa siswa keliru dan konsep apa yang sudah dikuasai vs perlu dilatih dalam Bahasa Indonesia.`,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            required: ['score', 'correctCount', 'diagnosticFeedback', 'weakConcepts', 'memoryUpdate'],
+            properties: {
+              score: { type: Type.INTEGER },
+              correctCount: { type: Type.INTEGER },
+              diagnosticFeedback: { type: Type.STRING },
+              weakConcepts: { type: Type.ARRAY, items: { type: Type.STRING } },
+              memoryUpdate: {
+                type: Type.OBJECT,
+                required: ['topic', 'understoodConcepts', 'needsPractice', 'recommendedAction'],
+                properties: {
+                  topic: { type: Type.STRING },
+                  understoodConcepts: { type: Type.STRING },
+                  needsPractice: { type: Type.STRING },
+                  recommendedAction: { type: Type.STRING },
+                },
               },
             },
           },
         },
       },
-    });
+      { preferFastModel: true }
+    );
 
     const raw = (response.text ?? '{}').trim();
     const parsed = safeParseJson<{
@@ -890,25 +1087,28 @@ export async function generateCommunityAssistantReply(params: {
   const start = Date.now();
 
   try {
-    const { response, modelUsed } = await generateWithResilience({
-      contents: `Ruang Komunitas: ${params.roomSubject}\nPesan pengguna: ${params.question}`,
-      config: {
-        systemInstruction: `Kamu adalah AI Community Assistant BelajarKuy untuk pelajar Indonesia (SD hingga mahasiswa).
+    const { response, modelUsed } = await generateWithResilience(
+      {
+        contents: `Ruang Komunitas: ${params.roomSubject}\nPesan pengguna: ${params.question}`,
+        config: {
+          systemInstruction: `Kamu adalah AI Community Assistant BelajarKuy untuk pelajar Indonesia (SD hingga mahasiswa).
 1. Tentukan apakah pesan tersebut merupakan pertanyaan akademik/belajar yang aman dan relevan (isAcademic: boolean).
 2. Jika melanggar keamanan anak/remaja atau bukan diskusi belajar sehat, tolak singkat dengan sopan.
 3. Jika akademik, jawab SINGKAT, PADAT, langsung ke inti (maksimal 2 paragraf pendek atau 3 poin) untuk memancing diskusi sehat di grup.
 ${PLAIN_READABLE_STYLE}`,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          required: ['isAcademic', 'reply'],
-          properties: {
-            isAcademic: { type: Type.BOOLEAN },
-            reply: { type: Type.STRING },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            required: ['isAcademic', 'reply'],
+            properties: {
+              isAcademic: { type: Type.BOOLEAN },
+              reply: { type: Type.STRING },
+            },
           },
         },
       },
-    });
+      { preferFastModel: true }
+    );
     const raw = (response.text ?? '{}').trim();
     const parsed = safeParseJson(raw, {
       isAcademic: true,

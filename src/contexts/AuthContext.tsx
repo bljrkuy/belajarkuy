@@ -23,6 +23,11 @@ import {
   addDoc,
 } from 'firebase/firestore';
 import { auth, db, googleAuthProvider, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  removeAdminLeaderboardEntryIfExists,
+  removePublicLeaderboardEntryIfExists,
+  syncAdminLeaderboardEntry,
+} from '../lib/firestoreHelpers';
 import { getLevelForXp } from '../lib/levels';
 import { playLearningSound } from '../lib/sound';
 import type { ThemeId, UserPrivateInfo, UserProfile } from '../types/belajarkuy';
@@ -61,9 +66,14 @@ interface AuthContextValue {
     quizzesDelta?: number;
     badgeId?: string;
     reason?: string;
+    lastDailyRewardDate?: string;
+    lastWeeklyRewardWeek?: string;
   }) => Promise<void>;
+  purchaseProfileTheme: (themeId: string, priceXp: number, themeName?: string) => Promise<void>;
+  equipProfileTheme: (themeId: string, themeName?: string) => Promise<void>;
   authorizedFetch: (url: string, init?: RequestInit) => Promise<Response>;
   isAdmin: boolean;
+  isStaffOrModerator: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -72,6 +82,17 @@ function generateStudentId(uid: string): string {
   const hash = uid.slice(0, 6).toUpperCase();
   const year = new Date().getFullYear().toString().slice(-2);
   return `BKUY-${year}-${hash}`;
+}
+
+const ROOT_ADMIN_EMAIL = 'tbs.takut.bgt.loh@gmail.com';
+
+function checkIsAdminUser(user: User | null, prof?: UserProfile | null): boolean {
+  if (!user) return false;
+  return Boolean(
+    user.email?.toLowerCase() === ROOT_ADMIN_EMAIL ||
+      prof?.role === 'admin' ||
+      prof?.role === 'super_admin'
+  );
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -150,6 +171,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           onboardingCompleted: false,
           soundEnabled: true,
           hidePublicIdentity: false,
+          activeProfileTheme: 'default',
+          ownedProfileThemes: ['default'],
           badges: [],
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -167,21 +190,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
 
-        await setDoc(lbRef, {
-          uid: user.uid,
-          username: baseUsername,
-          avatarUrl: user.photoURL || '',
-          city: 'Jakarta Selatan',
-          regency: 'Jakarta Selatan',
-          province: 'DKI Jakarta',
-          xp: 50,
-          weeklyXp: 50,
-          monthlyXp: 50,
-          level: 'Beginner',
-          badgesCount: 0,
-          isPublic: true,
-          updatedAt: serverTimestamp(),
-        });
+        const isRootAdmin = user.email?.toLowerCase() === ROOT_ADMIN_EMAIL;
+        if (isRootAdmin) {
+          await removePublicLeaderboardEntryIfExists(user.uid);
+          await syncAdminLeaderboardEntry(user.uid, {
+            username: baseUsername,
+            displayName,
+            avatarUrl: user.photoURL || '',
+            city: 'Jakarta Selatan',
+            regency: 'Jakarta Selatan',
+            province: 'DKI Jakarta',
+            role: 'super_admin',
+            xp: 50,
+            weeklyXp: 50,
+            monthlyXp: 50,
+            level: 'Beginner',
+            badgesCount: 0,
+          });
+        } else {
+          await setDoc(lbRef, {
+            uid: user.uid,
+            username: baseUsername,
+            avatarUrl: user.photoURL || '',
+            city: 'Jakarta Selatan',
+            regency: 'Jakarta Selatan',
+            province: 'DKI Jakarta',
+            xp: 50,
+            weeklyXp: 50,
+            monthlyXp: 50,
+            level: 'Beginner',
+            badgesCount: 0,
+            isPublic: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         await addDoc(collection(db, 'users', user.uid, 'notifications'), {
           uid: user.uid,
@@ -192,6 +234,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           createdAt: serverTimestamp(),
         });
       } else {
+        const existingProf = snap.data() as UserProfile;
         const privSnap = await getDoc(privRef);
         if (!privSnap.exists()) {
           await setDoc(privRef, {
@@ -201,6 +244,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             marketingOptIn: false,
             studyReminderTime: '19:00',
             updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (checkIsAdminUser(user, existingProf)) {
+          await removePublicLeaderboardEntryIfExists(user.uid);
+          await syncAdminLeaderboardEntry(user.uid, {
+            username: existingProf.username || baseUsername,
+            displayName: existingProf.displayName || displayName,
+            avatarUrl: existingProf.avatarUrl || user.photoURL || '',
+            city: existingProf.city || 'Jakarta Selatan',
+            regency: existingProf.regency || existingProf.city || 'Jakarta Selatan',
+            province: existingProf.province || 'DKI Jakarta',
+            role:
+              user.email?.toLowerCase() === ROOT_ADMIN_EMAIL || existingProf.role === 'super_admin'
+                ? 'super_admin'
+                : 'admin',
+            xp: existingProf.xp || 0,
+            weeklyXp: existingProf.xp || 0,
+            monthlyXp: existingProf.xp || 0,
+            level: existingProf.level || 'Beginner',
+            badgesCount: Array.isArray(existingProf.badges) ? existingProf.badges.length : 0,
           });
         }
       }
@@ -388,7 +452,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!auth.currentUser) return;
     const uid = auth.currentUser.uid;
     try {
-      await deleteDoc(doc(db, 'leaderboardEntries', uid));
+      await removePublicLeaderboardEntryIfExists(uid);
+      await removeAdminLeaderboardEntryIfExists(uid);
       await deleteDoc(doc(db, 'users', uid, 'private', 'info'));
       await deleteDoc(doc(db, 'users', uid));
       await deleteUser(auth.currentUser);
@@ -426,15 +491,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const nextProvince = patch.province ?? profile.province ?? '';
         const nextHide = patch.hidePublicIdentity ?? profile.hidePublicIdentity ?? false;
 
-        await updateDoc(doc(db, 'leaderboardEntries', uid), {
-          username: nextHide ? `Pelajar-${profile.studentId.slice(-4)}` : nextUsername,
-          avatarUrl: patch.avatarUrl ?? profile.avatarUrl ?? '',
-          city: nextCity,
-          regency: nextRegency,
-          province: nextProvince,
-          isPublic: !nextHide,
-          updatedAt: serverTimestamp(),
-        });
+        if (checkIsAdminUser(firebaseUser, profile)) {
+          await removePublicLeaderboardEntryIfExists(uid);
+          await syncAdminLeaderboardEntry(uid, {
+            username: nextUsername,
+            displayName: patch.displayName ?? profile.displayName,
+            avatarUrl: patch.avatarUrl ?? profile.avatarUrl ?? '',
+            city: nextCity,
+            regency: nextRegency,
+            province: nextProvince,
+            role:
+              firebaseUser.email?.toLowerCase() === ROOT_ADMIN_EMAIL || profile.role === 'super_admin'
+                ? 'super_admin'
+                : 'admin',
+            xp: profile.xp || 0,
+            weeklyXp: profile.xp || 0,
+            monthlyXp: profile.xp || 0,
+            level: profile.level || 'Beginner',
+            badgesCount: Array.isArray(profile.badges) ? profile.badges.length : 0,
+          });
+        } else {
+          await setDoc(doc(db, 'leaderboardEntries', uid), {
+            uid,
+            username: nextHide ? `Pelajar-${profile.studentId.slice(-4)}` : nextUsername,
+            avatarUrl: patch.avatarUrl ?? profile.avatarUrl ?? '',
+            city: nextCity,
+            regency: nextRegency,
+            province: nextProvince,
+            xp: profile.xp || 0,
+            weeklyXp: profile.xp || 0,
+            monthlyXp: profile.xp || 0,
+            level: profile.level || 'Beginner',
+            badgesCount: Array.isArray(profile.badges) ? profile.badges.length : 0,
+            isPublic: !nextHide,
+            updatedAt: serverTimestamp(),
+          });
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
       }
@@ -450,6 +542,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       quizzesDelta?: number;
       badgeId?: string;
       reason?: string;
+      lastDailyRewardDate?: string;
+      lastWeeklyRewardWeek?: string;
     }) => {
       if (!firebaseUser || !profile) return;
       const uid = firebaseUser.uid;
@@ -484,7 +578,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        await updateDoc(doc(db, 'users', uid), {
+        const userPatch: Record<string, unknown> = {
           xp: newXp,
           level: newLevel,
           streakDays: nextStreak,
@@ -495,16 +589,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           totalQuizzes: (profile.totalQuizzes || 0) + (opts.quizzesDelta || 0),
           badges: nextBadges,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (opts.lastDailyRewardDate) {
+          userPatch.lastDailyRewardDate = opts.lastDailyRewardDate.slice(0, 20);
+        }
+        if (opts.lastWeeklyRewardWeek) {
+          userPatch.lastWeeklyRewardWeek = opts.lastWeeklyRewardWeek.slice(0, 20);
+        }
 
-        await updateDoc(doc(db, 'leaderboardEntries', uid), {
-          xp: newXp,
-          weeklyXp: newXp,
-          monthlyXp: newXp,
-          level: newLevel,
-          badgesCount: nextBadges.length,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, 'users', uid), userPatch);
+
+        if (checkIsAdminUser(firebaseUser, profile)) {
+          await removePublicLeaderboardEntryIfExists(uid);
+          await syncAdminLeaderboardEntry(uid, {
+            username: profile.username,
+            displayName: profile.displayName,
+            avatarUrl: profile.avatarUrl || '',
+            city: profile.city || 'Jakarta Selatan',
+            regency: profile.regency || profile.city || 'Jakarta Selatan',
+            province: profile.province || 'DKI Jakarta',
+            role:
+              firebaseUser.email?.toLowerCase() === ROOT_ADMIN_EMAIL || profile.role === 'super_admin'
+                ? 'super_admin'
+                : 'admin',
+            xp: newXp,
+            weeklyXp: newXp,
+            monthlyXp: newXp,
+            level: newLevel,
+            badgesCount: nextBadges.length,
+          });
+        } else {
+          const hideIdentity = Boolean(profile.hidePublicIdentity);
+          await setDoc(doc(db, 'leaderboardEntries', uid), {
+            uid,
+            username: hideIdentity ? `Pelajar-${profile.studentId.slice(-4)}` : profile.username,
+            avatarUrl: profile.avatarUrl || '',
+            city: profile.city || 'Jakarta Selatan',
+            regency: profile.regency || profile.city || 'Jakarta Selatan',
+            province: profile.province || 'DKI Jakarta',
+            xp: newXp,
+            weeklyXp: newXp,
+            monthlyXp: newXp,
+            level: newLevel,
+            badgesCount: nextBadges.length,
+            isPublic: !hideIdentity,
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         const soundOn = profile.soundEnabled !== false;
         if (newLevel !== oldLevel) {
@@ -526,6 +657,122 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, profile, pushToast]
   );
 
+  const purchaseProfileTheme = useCallback(
+    async (themeId: string, priceXp: number, themeName?: string) => {
+      if (!firebaseUser || !profile) return;
+      const uid = firebaseUser.uid;
+      const owned = Array.isArray(profile.ownedProfileThemes) ? profile.ownedProfileThemes : ['default'];
+      const adminFree = checkIsAdminUser(firebaseUser, profile);
+
+      if (themeId === 'default' || owned.includes(themeId)) {
+        await updateDoc(doc(db, 'users', uid), {
+          activeProfileTheme: themeId,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('Tema Profil Dipakai', themeName ? `Tema "${themeName}" aktif.` : 'Tema profil diperbarui.', 'success');
+        return;
+      }
+
+      if (adminFree) {
+        const nextOwned = Array.from(new Set([...owned, themeId])).slice(0, 40);
+        try {
+          await updateDoc(doc(db, 'users', uid), {
+            ownedProfileThemes: nextOwned,
+            activeProfileTheme: themeId,
+            updatedAt: serverTimestamp(),
+          });
+          playLearningSound('achievement', profile.soundEnabled !== false);
+          pushToast(
+            'Tema Gratis Admin Aktif!',
+            `${themeName || themeId} dibuka gratis (0 XP) dan langsung dipakai.`,
+            'success'
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+        }
+        return;
+      }
+
+      if (priceXp < 2000) {
+        pushToast('Harga Tidak Valid', 'Tema profil premium minimal 2.000 XP.', 'error');
+        return;
+      }
+
+      const currentXp = profile.xp || 0;
+      if (currentXp < priceXp) {
+        pushToast(
+          'XP Belum Cukup',
+          `Kamu butuh ${priceXp.toLocaleString('id-ID')} XP (kurang ${(priceXp - currentXp).toLocaleString('id-ID')} XP).`,
+          'error'
+        );
+        return;
+      }
+
+      const nextXp = currentXp - priceXp;
+      const nextLevel = getLevelForXp(nextXp).name;
+      const nextOwned = Array.from(new Set([...owned, themeId])).slice(0, 40);
+
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          xp: nextXp,
+          level: nextLevel,
+          ownedProfileThemes: nextOwned,
+          activeProfileTheme: themeId,
+          updatedAt: serverTimestamp(),
+        });
+
+        const badgesCount = Array.isArray(profile.badges) ? profile.badges.length : 0;
+        const hideIdentity = Boolean(profile.hidePublicIdentity);
+        await setDoc(doc(db, 'leaderboardEntries', uid), {
+          uid,
+          username: hideIdentity ? `Pelajar-${profile.studentId.slice(-4)}` : profile.username,
+          avatarUrl: profile.avatarUrl || '',
+          city: profile.city || 'Jakarta Selatan',
+          regency: profile.regency || profile.city || 'Jakarta Selatan',
+          province: profile.province || 'DKI Jakarta',
+          xp: nextXp,
+          weeklyXp: nextXp,
+          monthlyXp: nextXp,
+          level: nextLevel,
+          badgesCount,
+          isPublic: !hideIdentity,
+          updatedAt: serverTimestamp(),
+        });
+
+        playLearningSound('achievement', profile.soundEnabled !== false);
+        pushToast(
+          'Tema Profil Dibeli!',
+          `${themeName || themeId} berhasil dibeli dengan ${priceXp.toLocaleString('id-ID')} XP dan langsung dipakai.`,
+          'success'
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+      }
+    },
+    [firebaseUser, profile, pushToast]
+  );
+
+  const equipProfileTheme = useCallback(
+    async (themeId: string, themeName?: string) => {
+      if (!firebaseUser || !profile) return;
+      const owned = Array.isArray(profile.ownedProfileThemes) ? profile.ownedProfileThemes : ['default'];
+      if (themeId !== 'default' && !owned.includes(themeId)) {
+        pushToast('Tema Belum Dimiliki', 'Beli tema ini menggunakan XP terlebih dahulu.', 'error');
+        return;
+      }
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid), {
+          activeProfileTheme: themeId,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('Tema Profil Aktif', themeName ? `Menggunakan tema "${themeName}".` : 'Tema profil dipasang.', 'success');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      }
+    },
+    [firebaseUser, profile, pushToast]
+  );
+
   const authorizedFetch = useCallback(async (url: string, init: RequestInit = {}) => {
     const currentUser = auth.currentUser;
     if (!currentUser) {
@@ -538,11 +785,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const needsEmailVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
-  const isAdmin = Boolean(
-    firebaseUser?.email?.toLowerCase() === 'tbs.takut.bgt.loh@gmail.com' ||
-      profile?.role === 'admin' ||
-      profile?.role === 'super_admin'
-  );
+  const isAdmin = checkIsAdminUser(firebaseUser, profile);
+  const isStaffOrModerator = isAdmin || profile?.role === 'moderator';
 
   return (
     <AuthContext.Provider
@@ -567,8 +811,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         deleteAccount,
         updateProfileData,
         awardLearningActivity,
+        purchaseProfileTheme,
+        equipProfileTheme,
         authorizedFetch,
         isAdmin,
+        isStaffOrModerator,
       }}
     >
       {children}

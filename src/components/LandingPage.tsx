@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { BkuyLogo } from './BkuyLogo';
 import { subscribePublicReviews } from '../lib/firestoreHelpers';
 import type { ReviewItem } from '../types/belajarkuy';
 
@@ -154,8 +155,9 @@ export function LandingPage() {
       {/* Top Bar Contract: [Brand] — [4 nav links] — [1 primary CTA] */}
       <header className="sticky top-0 z-40 backdrop-blur-md bg-[#061024]/85 border-b bk-border">
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-8">
-          <a href="#top" className="text-xl font-display font-bold tracking-tight bk-text-primary whitespace-nowrap shrink-0">
-            BelajarKuy
+          <a href="#top" className="inline-flex items-center gap-2.5 text-xl font-display font-bold tracking-tight bk-text-primary whitespace-nowrap shrink-0">
+            <BkuyLogo size="md" />
+            <span>BelajarKuy</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium bk-text-secondary">

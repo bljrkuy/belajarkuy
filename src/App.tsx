@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, ShieldCheck, X, XCircle } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { BkuyLoader } from './components/BkuyLoader';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { DiagnosticOnboarding } from './components/DiagnosticOnboarding';
@@ -146,6 +147,7 @@ function BelajarKuyShell() {
   const { firebaseUser, profile, loading, needsEmailVerification } = useAuth();
   const [activeRoute, setActiveRoute] = useState<AppRoute>('beranda');
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const [selectedQuizId, setSelectedQuizId] = useState<string | null>(null);
 
   const [verifyCertParam, setVerifyCertParam] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -202,13 +204,14 @@ function BelajarKuyShell() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bk-canvas flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <Loader2 className="w-8 h-8 text-cyan-400 animate-spin" />
-          <div className="text-sm font-display font-semibold bk-text-primary">BelajarKuy</div>
-          <div className="text-xs bk-text-muted">Menyiapkan ekosistem belajar Anda...</div>
-        </div>
-      </div>
+      <BkuyLoader
+        variant="fullscreen"
+        steps={[
+          'Menyiapkan ruang belajar BelajarKuy...',
+          'Menghubungkan catatan, materi & progresmu...',
+        ]}
+        subtitle="BelajarKuy"
+      />
     );
   }
 
@@ -246,6 +249,7 @@ function BelajarKuyShell() {
           notes={notes}
           selectedDocId={selectedDocId}
           onSelectDocId={setSelectedDocId}
+          onSelectQuizId={setSelectedQuizId}
           onNavigate={setActiveRoute}
         />
       )}
@@ -260,7 +264,14 @@ function BelajarKuyShell() {
         />
       )}
       {activeRoute === 'kuis' && (
-        <QuizEnginePage documents={documents} quizzes={quizzes} memories={memories} />
+        <QuizEnginePage
+          documents={documents}
+          quizzes={quizzes}
+          memories={memories}
+          selectedDocId={selectedDocId}
+          selectedQuizId={selectedQuizId}
+          onSelectQuizId={setSelectedQuizId}
+        />
       )}
       {activeRoute === 'jadwal' && (
         <SchedulePage schedules={schedules} documents={documents} />

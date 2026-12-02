@@ -1,38 +1,206 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart2,
   Bot,
+  Camera,
+  CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Flag,
   Heart,
   Loader2,
+  Lock,
+  Plus,
   Reply,
   Search,
   Send,
+  Trash2,
+  Unlock,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { CleanChatText } from '../components/CleanChatText';
+import { ThemedAvatar } from '../components/ThemedAvatar';
+import { ThemeCanvasArtwork } from '../components/ThemeCanvasArtwork';
+import { getProfileTheme } from '../lib/profileThemes';
 import { readApiJson } from '../lib/api';
 import { auth } from '../lib/firebase';
 import {
+  castCommunityPollVote,
+  createCommunityPoll,
+  deleteCommunityPoll,
   ensureCommunityRoomsSeeded,
   likeCommunityMessage,
   postCommunityMessage,
   reportCommunityMessage,
   subscribeCommunityMessages,
+  subscribeCommunityPolls,
+  subscribeCommunityPollVotes,
+  toggleCommunityPollOpen,
+  updateCommunityRoomAvatar,
   formatFirestoreTime,
 } from '../lib/firestoreHelpers';
-import type { CommunityMessage, CommunityRoom } from '../types/belajarkuy';
+import type { CommunityMessage, CommunityPoll, CommunityRoom, PollVote } from '../types/belajarkuy';
+
+async function compressAvatarFile(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+    image.src = dataUrl;
+  });
+
+  const size = 240;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas tidak tersedia.');
+
+  const minSide = Math.min(img.width, img.height);
+  const sx = (img.width - minSide) / 2;
+  const sy = (img.height - minSide) / 2;
+  ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+  const compressed = canvas.toDataURL('image/jpeg', 0.78);
+  if (compressed.length > 145000) {
+    return canvas.toDataURL('image/jpeg', 0.58);
+  }
+  return compressed;
+}
+
+function GroupPollCard({
+  poll,
+  roomId,
+  uid,
+  isAdmin,
+  onVoted,
+}: {
+  poll: CommunityPoll;
+  roomId: string;
+  uid?: string;
+  isAdmin: boolean;
+  onVoted: () => void;
+}) {
+  const [votes, setVotes] = useState<PollVote[]>([]);
+  const [votingIdx, setVotingIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeCommunityPollVotes(roomId, poll.id, setVotes);
+    return () => unsub();
+  }, [roomId, poll.id]);
+
+  const myVote = uid ? votes.find((v) => v.uid === uid)?.optionIndex : undefined;
+  const totalVotes = votes.length;
+
+  const handleVote = async (idx: number) => {
+    if (!uid || !poll.isOpen || votingIdx !== null) return;
+    setVotingIdx(idx);
+    try {
+      await castCommunityPollVote(roomId, poll.id, uid, idx);
+      onVoted();
+    } finally {
+      setVotingIdx(null);
+    }
+  };
+
+  return (
+    <div className="bk-surface-elevated rounded-2xl p-3.5 space-y-2.5 border border-cyan-500/20">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider">
+            <span className="text-cyan-400 inline-flex items-center gap-1">
+              <BarChart2 className="w-3 h-3" /> Polling Grup
+            </span>
+            <span className={poll.isOpen ? 'text-emerald-400' : 'text-amber-300'}>
+              {poll.isOpen ? '· Terbuka' : '· Ditutup'}
+            </span>
+          </div>
+          <div className="text-sm font-semibold bk-text-primary">{poll.question}</div>
+          {poll.description && <p className="text-xs bk-text-muted">{poll.description}</p>}
+        </div>
+
+        {isAdmin && (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              title={poll.isOpen ? 'Tutup voting' : 'Buka voting'}
+              onClick={() => void toggleCommunityPollOpen(roomId, poll.id, !poll.isOpen)}
+              className="p-1.5 rounded-lg bk-surface bk-text-secondary hover:bk-text-primary cursor-pointer"
+            >
+              {poll.isOpen ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              title="Hapus polling"
+              onClick={() => void deleteCommunityPoll(roomId, poll.id)}
+              className="p-1.5 rounded-lg bk-surface text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        {poll.options.map((opt, idx) => {
+          const count = votes.filter((v) => v.optionIndex === idx).length;
+          const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+          const selected = myVote === idx;
+          return (
+            <button
+              key={idx}
+              type="button"
+              disabled={!poll.isOpen || !uid || votingIdx !== null}
+              onClick={() => void handleVote(idx)}
+              className={`relative overflow-hidden text-left rounded-xl border px-3 py-2 text-xs transition-colors ${
+                poll.isOpen ? 'cursor-pointer' : 'cursor-default opacity-85'
+              } ${selected ? 'border-cyan-400/75 bg-cyan-500/15' : 'border-white/10 bk-surface hover:border-white/25'}`}
+            >
+              <div
+                className="absolute inset-y-0 left-0 bg-cyan-500/15 transition-all duration-300 pointer-events-none"
+                style={{ width: `${pct}%` }}
+              />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="font-medium bk-text-primary flex items-center gap-1.5 truncate">
+                  {selected && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+                  <span className="truncate">{opt}</span>
+                </span>
+                <span className="font-mono-tabular text-[11px] bk-text-muted shrink-0">
+                  {pct}% ({count})
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="text-[11px] bk-text-muted font-mono-tabular">
+        Total {totalVotes} suara · {poll.isOpen ? 'Klik opsi untuk memilih atau mengubah suara' : 'Voting telah ditutup admin'}
+      </div>
+    </div>
+  );
+}
 
 export function CommunityPage() {
-  const { firebaseUser, profile, authorizedFetch, awardLearningActivity, pushToast } = useAuth();
+  const { firebaseUser, profile, isAdmin, authorizedFetch, awardLearningActivity, pushToast } = useAuth();
   const [rooms, setRooms] = useState<CommunityRoom[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<string>('matematika');
   const [showGroupPicker, setShowGroupPicker] = useState(false);
   const [groupFilter, setGroupFilter] = useState('');
 
   const [messages, setMessages] = useState<CommunityMessage[]>([]);
+  const [polls, setPolls] = useState<CommunityPoll[]>([]);
+  const [showPolls, setShowPolls] = useState(true);
+
   const [showSearch, setShowSearch] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [input, setInput] = useState('');
@@ -43,6 +211,26 @@ export function CommunityPage() {
   const [typingUser, setTypingUser] = useState<string>('');
   const [reportTarget, setReportTarget] = useState<CommunityMessage | null>(null);
   const [reportReason, setReportReason] = useState('');
+
+  // Admin: Edit Room Avatar modal
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [roomAvatarInput, setRoomAvatarInput] = useState('');
+  const [savingAvatar, setSavingAvatar] = useState(false);
+
+  // Admin: Create Poll modal
+  const [showPollModal, setShowPollModal] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollDesc, setPollDesc] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [creatingPoll, setCreatingPoll] = useState(false);
+
+  // Member Profile Preview modal
+  const [inspectMember, setInspectMember] = useState<{
+    name: string;
+    level?: string;
+    avatarUrl?: string;
+    themeId?: string;
+  } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
@@ -59,8 +247,12 @@ export function CommunityPage() {
 
   useEffect(() => {
     if (!activeRoomId) return;
-    const unsub = subscribeCommunityMessages(activeRoomId, setMessages);
-    return () => unsub();
+    const unsubMsgs = subscribeCommunityMessages(activeRoomId, setMessages);
+    const unsubPolls = subscribeCommunityPolls(activeRoomId, setPolls);
+    return () => {
+      unsubMsgs();
+      unsubPolls();
+    };
   }, [activeRoomId]);
 
   useEffect(() => {
@@ -161,6 +353,8 @@ export function CommunityPage() {
         uid: firebaseUser.uid,
         authorName: profile.hidePublicIdentity ? `Pelajar-${profile.studentId.slice(-4)}` : profile.displayName,
         authorLevel: profile.level,
+        authorAvatarUrl: profile.hidePublicIdentity ? '' : profile.avatarUrl || '',
+        authorProfileTheme: profile.activeProfileTheme || 'default',
         content: modData.sanitizedText || rawText,
         replyToId: replyTo?.id,
         isAiAssistant: false,
@@ -219,6 +413,63 @@ export function CommunityPage() {
     pushToast('Laporan Dikirim', 'Tim moderator akan meninjau laporanmu demi keamanan komunitas.', 'success');
   };
 
+  const handleSaveRoomAvatar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !activeRoomId || savingAvatar) return;
+    setSavingAvatar(true);
+    try {
+      const nextAvatar = roomAvatarInput.trim();
+      await updateCommunityRoomAvatar(activeRoomId, nextAvatar);
+      setRooms((prev) => prev.map((r) => (r.id === activeRoomId ? { ...r, avatarUrl: nextAvatar } : r)));
+      setShowAvatarModal(false);
+      pushToast('PP Grup Diperbarui', 'Foto profil grup belajar berhasil disimpan.', 'success');
+    } catch (error) {
+      pushToast('Gagal Mengubah PP Grup', error instanceof Error ? error.message : 'Coba lagi.', 'error');
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const handleRoomAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressAvatarFile(file);
+      setRoomAvatarInput(compressed);
+    } catch (error) {
+      pushToast('Gagal Memuat Gambar', error instanceof Error ? error.message : 'Pilih file gambar lain.', 'error');
+    }
+  };
+
+  const handleCreatePoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !firebaseUser || !activeRoomId || creatingPoll) return;
+    const validOptions = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (pollQuestion.trim().length < 3 || validOptions.length < 2) {
+      pushToast('Lengkapi Polling', 'Isi pertanyaan (min. 3 karakter) dan minimal 2 pilihan jawaban.', 'error');
+      return;
+    }
+    setCreatingPoll(true);
+    try {
+      await createCommunityPoll(activeRoomId, {
+        createdByUid: firebaseUser.uid,
+        question: pollQuestion.trim(),
+        description: pollDesc.trim() || undefined,
+        options: validOptions,
+      });
+      setPollQuestion('');
+      setPollDesc('');
+      setPollOptions(['', '']);
+      setShowPollModal(false);
+      setShowPolls(true);
+      pushToast('Polling Diterbitkan', 'Pertanyaan vote telah dilampirkan di grup.', 'success');
+    } catch (error) {
+      pushToast('Gagal Membuat Polling', error instanceof Error ? error.message : 'Coba lagi.', 'error');
+    } finally {
+      setCreatingPoll(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Full-Width Group Chat Container */}
@@ -226,8 +477,31 @@ export function CommunityPage() {
         {/* Group Header with CTA to open Group List */}
         <div className="px-4 sm:px-6 py-3.5 border-b bk-border flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bk-accent-bg flex items-center justify-center font-display font-bold text-sm shrink-0">
-              {(activeRoom?.name || 'BK').slice(0, 2).toUpperCase()}
+            <div className="relative shrink-0">
+              {activeRoom?.avatarUrl ? (
+                <img
+                  src={activeRoom.avatarUrl}
+                  alt={activeRoom.name}
+                  className="w-11 h-11 rounded-2xl object-cover border border-white/15"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-2xl bk-accent-bg flex items-center justify-center font-display font-bold text-sm">
+                  {(activeRoom?.name || 'BK').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  title="Ubah PP Grup (Admin)"
+                  onClick={() => {
+                    setRoomAvatarInput(activeRoom?.avatarUrl || '');
+                    setShowAvatarModal(true);
+                  }}
+                  className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-slate-900 border border-cyan-400/60 text-cyan-300 flex items-center justify-center hover:bg-slate-800 cursor-pointer"
+                >
+                  <Camera className="w-3 h-3" />
+                </button>
+              )}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -244,7 +518,43 @@ export function CommunityPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomAvatarInput(activeRoom?.avatarUrl || '');
+                    setShowAvatarModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bk-surface-elevated text-xs font-semibold text-cyan-300 hover:opacity-90 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">PP Grup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPollModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bk-surface-elevated text-xs font-semibold text-amber-300 hover:opacity-90 cursor-pointer"
+                >
+                  <BarChart2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Buat Vote</span>
+                </button>
+              </>
+            )}
+
+            {polls.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPolls((v) => !v)}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bk-surface-elevated text-xs font-semibold bk-text-primary cursor-pointer"
+              >
+                <BarChart2 className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Vote ({polls.length})</span>
+                {showPolls ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            )}
+
             {showSearch ? (
               <div className="flex items-center gap-1.5 bk-surface-elevated rounded-xl px-3 py-1.5">
                 <Search className="w-3.5 h-3.5 bk-text-muted" />
@@ -291,6 +601,22 @@ export function CommunityPage() {
           </div>
         </div>
 
+        {/* Attached Group Polls (Collapsible Banner) */}
+        {polls.length > 0 && showPolls && (
+          <div className="px-4 sm:px-6 py-3 border-b bk-border bg-black/15 max-h-60 overflow-y-auto space-y-2.5">
+            {polls.slice(0, 3).map((poll) => (
+              <GroupPollCard
+                key={poll.id}
+                poll={poll}
+                roomId={activeRoomId}
+                uid={firebaseUser?.uid}
+                isAdmin={isAdmin}
+                onVoted={() => pushToast('Suara Disimpan', 'Pilihanmu pada polling grup telah tercatat.', 'success')}
+              />
+            ))}
+          </div>
+        )}
+
         {/* Group Chat Feed */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-3.5">
           {filteredMessages.length === 0 ? (
@@ -301,11 +627,44 @@ export function CommunityPage() {
             filteredMessages.map((m) => {
               const isMine = m.uid === firebaseUser?.uid && !m.isAiAssistant;
               const replyParent = m.replyToId ? messages.find((x) => x.id === m.replyToId) : null;
+              const effectiveThemeId = isMine
+                ? profile?.activeProfileTheme || m.authorProfileTheme || 'default'
+                : m.authorProfileTheme || 'default';
+              const effectiveAvatarUrl = isMine ? profile?.avatarUrl || m.authorAvatarUrl : m.authorAvatarUrl;
+              const msgTheme = getProfileTheme(effectiveThemeId);
+
+              const avatarNode = m.isAiAssistant ? (
+                <div className="w-9 h-9 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                  <Bot className="w-4 h-4 text-cyan-300" />
+                </div>
+              ) : (
+                <div className="shrink-0 mt-0.5">
+                  <ThemedAvatar
+                    name={m.authorName}
+                    avatarUrl={effectiveAvatarUrl}
+                    themeId={effectiveThemeId}
+                    size="sm"
+                    onClick={() =>
+                      setInspectMember({
+                        name: m.authorName,
+                        level: m.authorLevel,
+                        avatarUrl: effectiveAvatarUrl,
+                        themeId: effectiveThemeId,
+                      })
+                    }
+                  />
+                </div>
+              );
 
               return (
-                <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  key={m.id}
+                  className={`flex items-start gap-2.5 ${isMine ? 'justify-end' : 'justify-start'}`}
+                >
+                  {!isMine && avatarNode}
+
                   <div
-                    className={`max-w-[88%] sm:max-w-[70%] rounded-2xl px-4 py-3 space-y-1.5 ${
+                    className={`max-w-[82%] sm:max-w-[68%] rounded-2xl px-4 py-3 space-y-1.5 ${
                       m.isAiAssistant
                         ? 'bg-cyan-950/35 border border-cyan-500/30 rounded-tl-sm'
                         : isMine
@@ -313,13 +672,29 @@ export function CommunityPage() {
                           : 'bk-surface-elevated rounded-tl-sm'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-4 text-[11px]">
-                      <span className={`font-semibold ${isMine ? 'text-white/95' : m.isAiAssistant ? 'text-cyan-300' : 'text-cyan-400'}`}>
-                        {m.authorName}
+                    <div className="flex items-center justify-between gap-3 text-[11px] flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`font-semibold ${isMine ? 'text-white/95' : m.isAiAssistant ? 'text-cyan-300' : 'text-cyan-400'}`}
+                        >
+                          {m.authorName}
+                        </span>
                         {!isMine && (
-                          <span className="font-normal opacity-75"> · {m.authorLevel || 'Pelajar'}</span>
+                          <span className="font-normal opacity-75">· {m.authorLevel || 'Pelajar'}</span>
                         )}
-                      </span>
+                        {!m.isAiAssistant && msgTheme.id !== 'default' && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9px] font-semibold leading-none ${msgTheme.badgeBg}`}
+                          >
+                            <ThemeCanvasArtwork
+                              themeId={effectiveThemeId}
+                              mode="emblem"
+                              className="w-3 h-3 rounded-full shrink-0"
+                            />
+                            <span>{msgTheme.badgeText}</span>
+                          </span>
+                        )}
+                      </div>
                       <span className={isMine ? 'text-white/75' : 'bk-text-muted'}>
                         {formatFirestoreTime(m.createdAt)}
                       </span>
@@ -364,6 +739,8 @@ export function CommunityPage() {
                       )}
                     </div>
                   </div>
+
+                  {isMine && avatarNode}
                 </div>
               );
             })
@@ -471,13 +848,21 @@ export function CommunityPage() {
                       isActive ? 'bk-accent-bg' : 'bk-surface-elevated bk-text-primary hover:opacity-90'
                     }`}
                   >
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-xs shrink-0 ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-cyan-500/15 text-cyan-300'
-                      }`}
-                    >
-                      {r.name.slice(0, 2).toUpperCase()}
-                    </div>
+                    {r.avatarUrl ? (
+                      <img
+                        src={r.avatarUrl}
+                        alt={r.name}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0 border border-white/15"
+                      />
+                    ) : (
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-xs shrink-0 ${
+                          isActive ? 'bg-white/20 text-white' : 'bg-cyan-500/15 text-cyan-300'
+                        }`}
+                      >
+                        {r.name.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-semibold truncate">{r.name}</div>
                       <div className={`text-xs truncate ${isActive ? 'text-white/85' : 'bk-text-muted'}`}>
@@ -522,6 +907,255 @@ export function CommunityPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Admin: Edit Room Avatar Modal */}
+      {showAvatarModal && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setShowAvatarModal(false)}
+        >
+          <form
+            onSubmit={(e) => void handleSaveRoomAvatar(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-md w-full bk-surface rounded-3xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-display font-bold bk-text-primary">Ubah PP Grup: {activeRoom?.name}</h3>
+              <button
+                type="button"
+                onClick={() => setShowAvatarModal(false)}
+                className="p-1.5 rounded-lg bk-surface-elevated bk-text-muted cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-4">
+              {roomAvatarInput.trim() ? (
+                <img
+                  src={roomAvatarInput.trim()}
+                  alt="Preview PP Grup"
+                  className="w-16 h-16 rounded-2xl object-cover border border-white/20 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bk-accent-bg flex items-center justify-center font-display font-bold text-lg shrink-0">
+                  {(activeRoom?.name || 'BK').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bk-surface-elevated text-xs font-semibold text-cyan-300 cursor-pointer">
+                  <Camera className="w-3.5 h-3.5" />
+                  Pilih Gambar dari Perangkat
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleRoomAvatarUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                <p className="text-[11px] bk-text-muted">Otomatis dikompres ke ukuran optimal.</p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold bk-text-secondary">Atau Tempel URL Gambar</label>
+              <input
+                type="text"
+                value={roomAvatarInput}
+                onChange={(e) => setRoomAvatarInput(e.target.value)}
+                placeholder="https://... (kosongkan untuk reset ke inisial)"
+                className="w-full px-3.5 py-2.5 rounded-xl bk-surface-elevated text-xs bk-text-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRoomAvatarInput('')}
+                className="px-3.5 py-2 rounded-xl bk-surface-elevated text-xs bk-text-secondary cursor-pointer"
+              >
+                Reset Inisial
+              </button>
+              <button
+                type="submit"
+                disabled={savingAvatar}
+                className="px-4 py-2 rounded-xl bk-accent-bg text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingAvatar ? 'Menyimpan...' : 'Simpan PP Grup'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin: Create Group Poll Modal */}
+      {showPollModal && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setShowPollModal(false)}
+        >
+          <form
+            onSubmit={(e) => void handleCreatePoll(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-md w-full bk-surface rounded-3xl p-6 space-y-4 max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-display font-bold bk-text-primary flex items-center gap-2">
+                <BarChart2 className="w-5 h-5 text-cyan-400" />
+                Buat Lampiran Vote Grup
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPollModal(false)}
+                className="p-1.5 rounded-lg bk-surface-elevated bk-text-muted cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold bk-text-secondary">Pertanyaan Polling</label>
+              <input
+                type="text"
+                required
+                maxLength={300}
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="Mis. Topik bahasan live minggu ini pilih yang mana?"
+                className="w-full px-3.5 py-2.5 rounded-xl bk-surface-elevated text-xs bk-text-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold bk-text-secondary">Keterangan Singkat (Opsional)</label>
+              <input
+                type="text"
+                maxLength={500}
+                value={pollDesc}
+                onChange={(e) => setPollDesc(e.target.value)}
+                placeholder="Tambahan konteks untuk anggota grup..."
+                className="w-full px-3.5 py-2.5 rounded-xl bk-surface-elevated text-xs bk-text-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold bk-text-secondary">Pilihan Jawaban (2–6)</label>
+                {pollOptions.length < 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-400 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Tambah Opsi
+                  </button>
+                )}
+              </div>
+              {pollOptions.map((opt, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={opt}
+                    onChange={(e) =>
+                      setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                    }
+                    placeholder={`Pilihan ${idx + 1}`}
+                    className="flex-1 px-3 py-2 rounded-xl bk-surface-elevated text-xs bk-text-primary focus:outline-none"
+                  />
+                  {pollOptions.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setPollOptions((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-2 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPollModal(false)}
+                className="px-4 py-2 rounded-xl bk-surface-elevated text-xs bk-text-secondary cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={creatingPoll}
+                className="px-4 py-2 rounded-xl bk-accent-bg text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {creatingPoll ? 'Menerbitkan...' : 'Lampirkan Vote'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Member Theme Card Popover Modal */}
+      {inspectMember && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+          onClick={() => setInspectMember(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative overflow-hidden max-w-sm w-full rounded-3xl p-6 space-y-4 border border-white/15 shadow-2xl text-white"
+            style={{ background: getProfileTheme(inspectMember.themeId).cardBg }}
+          >
+            <ThemeCanvasArtwork
+              themeId={inspectMember.themeId}
+              mode="card"
+              className="absolute inset-0 w-full h-full pointer-events-none opacity-85"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/15 pointer-events-none"
+            />
+
+            <div className="relative z-10 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <ThemedAvatar
+                  name={inspectMember.name}
+                  avatarUrl={inspectMember.avatarUrl}
+                  themeId={inspectMember.themeId}
+                  size="lg"
+                />
+                <div>
+                  <h3 className="text-base font-display font-bold drop-shadow">{inspectMember.name}</h3>
+                  <p className="text-xs text-slate-200">Level: {inspectMember.level || 'Pelajar'}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectMember(null)}
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative z-10 rounded-2xl bg-black/45 backdrop-blur-sm border border-white/15 p-3.5 space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider text-slate-300">Tema Profil Aktif</div>
+              <div className="text-sm font-semibold flex items-center gap-2">
+                <ThemeCanvasArtwork
+                  themeId={inspectMember.themeId}
+                  mode="emblem"
+                  className="w-4 h-4 rounded-full shrink-0 border border-white/25"
+                />
+                <span>{getProfileTheme(inspectMember.themeId).name}</span>
+              </div>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                {getProfileTheme(inspectMember.themeId).subtitle}
+              </p>
+            </div>
+          </div>
         </div>
       )}
     </div>

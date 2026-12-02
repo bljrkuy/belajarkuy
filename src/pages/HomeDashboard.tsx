@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BarChart2,
   BookOpen,
   Bot,
   Calendar,
@@ -9,18 +10,27 @@ import {
   Flame,
   Gift,
   HelpCircle,
+  Megaphone,
   Sparkles,
   Trophy,
   Upload,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { BkuyLogo } from '../components/BkuyLogo';
 import { getLevelForXp } from '../lib/levels';
 import { playLearningSound } from '../lib/sound';
-import { formatFirestoreTime } from '../lib/firestoreHelpers';
+import {
+  castAnnouncementPollVote,
+  formatFirestoreTime,
+  subscribeAnnouncementPollVotes,
+  subscribePublishedAnnouncements,
+} from '../lib/firestoreHelpers';
 import type {
   AiMemoryItem,
+  AnnouncementItem,
   AppRoute,
   KnowledgeDocument,
+  PollVote,
   QuizRecord,
   StudySchedule,
 } from '../types/belajarkuy';
@@ -41,6 +51,119 @@ function getGreeting(): string {
   return 'Selamat Malam';
 }
 
+function getIsoWeekKey(date: Date): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+function AnnouncementInfoCard({
+  ann,
+  uid,
+  onVoteSuccess,
+}: {
+  ann: AnnouncementItem;
+  uid?: string;
+  onVoteSuccess: () => void;
+}) {
+  const [votes, setVotes] = useState<PollVote[]>([]);
+  const [votingIdx, setVotingIdx] = useState<number | null>(null);
+  const hasPoll =
+    ann.kind === 'update_poll' && Array.isArray(ann.pollOptions) && ann.pollOptions.length >= 2;
+
+  useEffect(() => {
+    if (!hasPoll) return;
+    const unsub = subscribeAnnouncementPollVotes(ann.id, setVotes);
+    return () => unsub();
+  }, [ann.id, hasPoll]);
+
+  const myVote = uid ? votes.find((v) => v.uid === uid)?.optionIndex : undefined;
+  const totalVotes = votes.length;
+
+  const handleVote = async (idx: number) => {
+    if (!uid || votingIdx !== null) return;
+    setVotingIdx(idx);
+    try {
+      await castAnnouncementPollVote(ann.id, uid, idx);
+      onVoteSuccess();
+    } finally {
+      setVotingIdx(null);
+    }
+  };
+
+  return (
+    <div className="bk-surface-elevated rounded-2xl p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-1">
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-cyan-400">
+            {ann.kind === 'update_poll' ? (
+              <>
+                <BarChart2 className="w-3 h-3" /> Voting Update Terbaru
+              </>
+            ) : ann.kind === 'faq' ? (
+              'FAQ Bantuan'
+            ) : (
+              'Pengumuman Resmi'
+            )}
+          </span>
+          <h3 className="text-sm font-display font-bold bk-text-primary">{ann.title}</h3>
+        </div>
+        <span className="text-[11px] bk-text-muted shrink-0">{formatFirestoreTime(ann.createdAt)}</span>
+      </div>
+
+      <p className="text-xs bk-text-secondary leading-relaxed whitespace-pre-wrap">{ann.body}</p>
+
+      {hasPoll && ann.pollOptions && (
+        <div className="pt-2 border-t bk-border space-y-2">
+          <div className="text-xs font-semibold bk-text-primary">
+            {ann.pollQuestion || 'Pilih opsi yang paling kamu inginkan:'}
+          </div>
+          <div className="space-y-1.5">
+            {ann.pollOptions.map((opt, idx) => {
+              const count = votes.filter((v) => v.optionIndex === idx).length;
+              const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+              const selected = myVote === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={!uid || votingIdx !== null}
+                  onClick={() => void handleVote(idx)}
+                  className={`w-full text-left relative overflow-hidden rounded-xl border px-3 py-2 text-xs transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-cyan-400/70 bg-cyan-500/15'
+                      : 'border-white/10 bk-surface hover:border-white/25'
+                  }`}
+                >
+                  <div
+                    className="absolute inset-y-0 left-0 bg-cyan-500/15 transition-all duration-300 pointer-events-none"
+                    style={{ width: `${pct}%` }}
+                  />
+                  <div className="relative flex items-center justify-between gap-2">
+                    <span className="font-medium bk-text-primary flex items-center gap-1.5">
+                      {selected && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+                      {opt}
+                    </span>
+                    <span className="font-mono-tabular text-[11px] bk-text-muted shrink-0">
+                      {pct}% ({count})
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[11px] bk-text-muted font-mono-tabular">
+            Total {totalVotes} suara masuk · Kamu dapat mengubah pilihan kapan saja
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function HomeDashboard({
   documents,
   quizzes,
@@ -48,11 +171,20 @@ export function HomeDashboard({
   memories,
   onNavigate,
 }: HomeDashboardProps) {
-  const { profile, awardLearningActivity, pushToast } = useAuth();
-  const [dailyClaimedDate, setDailyClaimedDate] = useState<string>('');
-  const [weeklyClaimed, setWeeklyClaimed] = useState(false);
+  const { firebaseUser, profile, awardLearningActivity, pushToast } = useAuth();
+  const [claimingDaily, setClaimingDaily] = useState(false);
+  const [claimingWeekly, setClaimingWeekly] = useState(false);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  useEffect(() => {
+    const unsub = subscribePublishedAnnouncements(setAnnouncements);
+    return () => unsub();
+  }, []);
+
+  const now = new Date();
+  const todayStr = now.toLocaleDateString('en-CA');
+  const currentWeekKey = getIsoWeekKey(now);
+
   const currentLevel = getLevelForXp(profile?.xp || 0);
   const nextLevelProgress = useMemo(() => {
     const xp = profile?.xp || 0;
@@ -62,27 +194,54 @@ export function HomeDashboard({
 
   const completedTodayCount = schedules.filter((s) => s.scheduledDate === todayStr && s.completed).length;
   const totalActivityCount = documents.length + quizzes.filter((q) => q.status === 'completed').length + completedTodayCount;
-  const canClaimDaily = totalActivityCount >= 1 && dailyClaimedDate !== todayStr;
-  const canClaimWeekly = (profile?.streakDays || 0) >= 3 && !weeklyClaimed;
+
+  const dailyClaimedToday = profile?.lastDailyRewardDate === todayStr;
+  const weeklyClaimedThisWeek = profile?.lastWeeklyRewardWeek === currentWeekKey;
+  const canClaimDaily = totalActivityCount >= 1 && !dailyClaimedToday && !claimingDaily;
+  const canClaimWeekly = (profile?.streakDays || 0) >= 3 && !weeklyClaimedThisWeek && !claimingWeekly;
 
   const handleClaimDaily = async () => {
-    if (!canClaimDaily) {
+    if (dailyClaimedToday || claimingDaily) {
+      pushToast('Daily Reward Sudah Diklaim', 'Kamu sudah mengklaim Daily Reward hari ini. Kembali lagi besok ya!', 'info');
+      return;
+    }
+    if (totalActivityCount < 1) {
       pushToast('Selesaikan 1 Aktivitas Dulu', 'Unggah materi, selesaikan kuis, atau centang jadwal hari ini untuk klaim Daily Reward.', 'info');
       return;
     }
-    setDailyClaimedDate(todayStr);
-    playLearningSound('daily_reward', profile?.soundEnabled !== false);
-    await awardLearningActivity({ xpDelta: 40, reason: 'Daily Reward diklaim!' });
+    setClaimingDaily(true);
+    try {
+      playLearningSound('daily_reward', profile?.soundEnabled !== false);
+      await awardLearningActivity({
+        xpDelta: 40,
+        lastDailyRewardDate: todayStr,
+        reason: 'Daily Reward diklaim!',
+      });
+    } finally {
+      setClaimingDaily(false);
+    }
   };
 
   const handleClaimWeekly = async () => {
-    if (!canClaimWeekly) {
+    if (weeklyClaimedThisWeek || claimingWeekly) {
+      pushToast('Weekly Reward Sudah Diklaim', 'Weekly Reward minggu ini sudah kamu klaim.', 'info');
+      return;
+    }
+    if ((profile?.streakDays || 0) < 3) {
       pushToast('Syarat Weekly Reward', 'Capai konsistensi streak minimal 3 hari untuk membuka Weekly Reward.', 'info');
       return;
     }
-    setWeeklyClaimed(true);
-    playLearningSound('achievement', profile?.soundEnabled !== false);
-    await awardLearningActivity({ xpDelta: 120, reason: 'Weekly Consistency Reward!' });
+    setClaimingWeekly(true);
+    try {
+      playLearningSound('achievement', profile?.soundEnabled !== false);
+      await awardLearningActivity({
+        xpDelta: 120,
+        lastWeeklyRewardWeek: currentWeekKey,
+        reason: 'Weekly Consistency Reward!',
+      });
+    } finally {
+      setClaimingWeekly(false);
+    }
   };
 
   // Real 7-day activity counts computed from documents, quizzes, and completed schedules
@@ -91,7 +250,7 @@ export function HomeDashboard({
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const iso = d.toISOString().slice(0, 10);
+      const iso = d.toLocaleDateString('en-CA');
       const label = d.toLocaleDateString('id-ID', { weekday: 'short' });
       const schedCount = schedules.filter((s) => s.scheduledDate === iso && s.completed).length;
       const isToday = iso === todayStr;
@@ -118,10 +277,13 @@ export function HomeDashboard({
     <div className="space-y-8">
       {/* Greeting & Primary Quick Action */}
       <section className="bk-surface rounded-3xl p-6 md:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="space-y-2 max-w-2xl">
-          <p className="text-xs font-medium text-cyan-400">
-            {getGreeting()}, {profile?.displayName} · {profile?.educationLevel || 'Pelajar'}
-          </p>
+        <div className="space-y-2.5 max-w-2xl">
+          <div className="flex items-center gap-3 flex-wrap">
+            <BkuyLogo size="md" />
+            <p className="text-xs font-medium text-cyan-400">
+              {getGreeting()}, {profile?.displayName} · {profile?.educationLevel || 'Pelajar'}
+            </p>
+          </div>
           <h1 className="text-2xl md:text-3xl font-display font-bold bk-text-primary">
             Siap melanjutkan perjalanan belajarmu hari ini?
           </h1>
@@ -219,16 +381,17 @@ export function HomeDashboard({
               </div>
               <button
                 type="button"
+                disabled={dailyClaimedToday || claimingDaily}
                 onClick={() => void handleClaimDaily()}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer ${
-                  dailyClaimedDate === todayStr
-                    ? 'bg-emerald-500/20 text-emerald-300'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 ${
+                  dailyClaimedToday
+                    ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
                     : canClaimDaily
-                      ? 'bk-accent-bg'
-                      : 'bk-surface text-slate-400'
+                      ? 'bk-accent-bg cursor-pointer'
+                      : 'bk-surface text-slate-400 cursor-pointer'
                 }`}
               >
-                {dailyClaimedDate === todayStr ? 'Diklaim' : 'Klaim'}
+                {dailyClaimedToday ? 'Diklaim' : claimingDaily ? '...' : 'Klaim'}
               </button>
             </div>
 
@@ -239,16 +402,17 @@ export function HomeDashboard({
               </div>
               <button
                 type="button"
+                disabled={weeklyClaimedThisWeek || claimingWeekly}
                 onClick={() => void handleClaimWeekly()}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer ${
-                  weeklyClaimed
-                    ? 'bg-emerald-500/20 text-emerald-300'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 ${
+                  weeklyClaimedThisWeek
+                    ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
                     : canClaimWeekly
-                      ? 'bk-accent-bg'
-                      : 'bk-surface text-slate-400'
+                      ? 'bk-accent-bg cursor-pointer'
+                      : 'bk-surface text-slate-400 cursor-pointer'
                 }`}
               >
-                {weeklyClaimed ? 'Diklaim' : 'Klaim'}
+                {weeklyClaimedThisWeek ? 'Diklaim' : claimingWeekly ? '...' : 'Klaim'}
               </button>
             </div>
           </div>
@@ -276,6 +440,31 @@ export function HomeDashboard({
           </div>
         </div>
       </section>
+
+      {/* Info, Update Terbaru & Voting Fitur */}
+      {announcements.length > 0 && (
+        <section className="bk-surface rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-lg font-display font-bold bk-text-primary">Info & Voting Update Terbaru</h2>
+            </div>
+            <span className="text-xs bk-text-muted font-mono-tabular">{announcements.length} info aktif</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {announcements.slice(0, 4).map((ann) => (
+              <AnnouncementInfoCard
+                key={ann.id}
+                ann={ann}
+                uid={firebaseUser?.uid}
+                onVoteSuccess={() =>
+                  pushToast('Suara Tercatat', 'Pilihanmu untuk update BelajarKuy telah disimpan!', 'success')
+                }
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Recent Activity & Upcoming Study Schedule */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">

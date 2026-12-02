@@ -29,6 +29,10 @@
         "onboardingCompleted": { "type": "boolean" },
         "soundEnabled": { "type": "boolean" },
         "hidePublicIdentity": { "type": "boolean" },
+        "lastDailyRewardDate": { "type": "string", "maxLength": 20 },
+        "lastWeeklyRewardWeek": { "type": "string", "maxLength": 20 },
+        "activeProfileTheme": { "type": "string", "maxLength": 64 },
+        "ownedProfileThemes": { "type": "array" },
         "diagnostic": { "type": "object" },
         "badges": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -72,6 +76,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "username", "xp", "level", "isPublic", "updatedAt"]
+    },
+    "AdminLeaderboardEntry": {
+      "title": "AdminLeaderboardEntry",
+      "description": "Separate internal leaderboard projection for admins, readable only by admins and moderators.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "city": { "type": "string", "maxLength": 80 },
+        "regency": { "type": "string", "maxLength": 80 },
+        "province": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "super_admin"] },
+        "xp": { "type": "integer" },
+        "weeklyXp": { "type": "integer" },
+        "monthlyXp": { "type": "integer" },
+        "level": { "type": "string", "maxLength": 40 },
+        "badgesCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "role", "xp", "level", "updatedAt"]
     },
     "KnowledgeDocument": {
       "title": "KnowledgeDocument",
@@ -253,13 +279,14 @@
     },
     "CommunityRoom": {
       "title": "CommunityRoom",
-      "description": "Subject-based public learning channel.",
+      "description": "Subject-based public learning channel with admin-editable avatar.",
       "type": "object",
       "properties": {
         "slug": { "type": "string", "minLength": 1, "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
         "description": { "type": "string", "maxLength": 300 },
+        "avatarUrl": { "type": "string", "maxLength": 150000 },
         "isPublic": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -267,13 +294,15 @@
     },
     "CommunityMessage": {
       "title": "CommunityMessage",
-      "description": "Message in a public community learning room.",
+      "description": "Message in a public community learning room including sender avatar and profile theme.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "roomId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "authorLevel": { "type": "string", "maxLength": 40 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "authorProfileTheme": { "type": "string", "maxLength": 64 },
         "content": { "type": "string", "minLength": 1, "maxLength": 3000 },
         "replyToId": { "type": "string", "maxLength": 128 },
         "isAiAssistant": { "type": "boolean" },
@@ -282,6 +311,32 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "roomId", "authorName", "content", "isAiAssistant", "isDeleted", "likesCount", "createdAt"]
+    },
+    "CommunityPoll": {
+      "title": "CommunityPoll",
+      "description": "Admin-created voting poll inside a community room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "question": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 500 },
+        "options": { "type": "array" },
+        "isOpen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "createdByUid", "question", "options", "isOpen", "createdAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single user vote in a community or announcement poll.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "optionIndex": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "optionIndex", "updatedAt"]
     },
     "MessageReport": {
       "title": "MessageReport",
@@ -316,16 +371,33 @@
     },
     "Announcement": {
       "title": "Announcement",
-      "description": "Platform-wide announcement or FAQ managed by admins.",
+      "description": "Platform-wide announcement, FAQ, or update poll managed by admins.",
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
-        "kind": { "type": "string", "enum": ["announcement", "faq"] },
+        "kind": { "type": "string", "enum": ["announcement", "faq", "update_poll"] },
+        "pollQuestion": { "type": "string", "maxLength": 300 },
+        "pollOptions": { "type": "array" },
         "isPublished": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "body", "kind", "isPublished", "createdAt"]
+    },
+    "AdminLetter": {
+      "title": "AdminLetter",
+      "description": "Private letter sent by a user to admins; readable strictly by admins only.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderUsername": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["unread", "read"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "senderName", "subject", "message", "status", "createdAt"]
     },
     "AuditLog": {
       "title": "AuditLog",
@@ -389,7 +461,11 @@
     },
     "/leaderboardEntries/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
-      "description": "Public-safe regional leaderboard projection without PII."
+      "description": "Public-safe regional leaderboard projection for learners without PII."
+    },
+    "/adminLeaderboardEntries/{userId}": {
+      "schema": { "$ref": "#/entities/AdminLeaderboardEntry" },
+      "description": "Internal leaderboard projection for admins, accessible only by admins and moderators."
     },
     "/certificates/{certId}": {
       "schema": { "$ref": "#/entities/Certificate" },
@@ -403,6 +479,14 @@
       "schema": { "$ref": "#/entities/CommunityMessage" },
       "description": "Community learning room discussion messages."
     },
+    "/communityRooms/{roomId}/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/CommunityPoll" },
+      "description": "Admin-created voting polls inside a community room."
+    },
+    "/communityRooms/{roomId}/polls/{pollId}/votes/{userId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Individual user votes on a community poll."
+    },
     "/messageReports/{reportId}": {
       "schema": { "$ref": "#/entities/MessageReport" },
       "description": "Community moderation reports."
@@ -413,7 +497,15 @@
     },
     "/announcements/{annId}": {
       "schema": { "$ref": "#/entities/Announcement" },
-      "description": "Admin announcements and FAQs."
+      "description": "Admin announcements, FAQs, and update polls."
+    },
+    "/announcements/{annId}/votes/{userId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "User votes on announcement update polls."
+    },
+    "/adminLetters/{letterId}": {
+      "schema": { "$ref": "#/entities/AdminLetter" },
+      "description": "Private letters to admins readable exclusively by admins."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

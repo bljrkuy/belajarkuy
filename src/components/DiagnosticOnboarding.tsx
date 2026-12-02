@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { BkuyLogo } from './BkuyLogo';
 import type { EducationLevel, LearningDiagnostic, LearningMethod } from '../types/belajarkuy';
 
 const EDUCATION_LEVELS: EducationLevel[] = ['SD', 'SMP', 'SMA', 'Perguruan Tinggi'];
@@ -100,8 +101,11 @@ export function DiagnosticOnboarding() {
     return (
       <div className="min-h-screen bk-canvas flex items-center justify-center p-6">
         <div className="max-w-xl w-full bk-surface rounded-3xl p-8 space-y-6">
-          <div className="w-12 h-12 rounded-2xl bk-accent-soft flex items-center justify-center">
-            <Sparkles className="w-6 h-6" />
+          <div className="flex items-center justify-between gap-3">
+            <BkuyLogo size="lg" />
+            <div className="w-11 h-11 rounded-2xl bk-accent-soft flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
           </div>
           <div className="space-y-2">
             <p className="text-xs font-medium text-cyan-400">Diagnostik Adaptif Selesai</p>
@@ -146,7 +150,8 @@ export function DiagnosticOnboarding() {
     <div className="min-h-screen bk-canvas flex items-center justify-center p-6">
       <div className="max-w-2xl w-full bk-surface rounded-3xl p-6 md:p-8 space-y-6">
         <div className="flex items-center justify-between gap-4">
-          <div>
+          <div className="space-y-1.5">
+            <BkuyLogo size="lg" />
             <p className="text-xs font-medium text-cyan-400">Diagnostik Awal BelajarKuy · Langkah {step} dari 4</p>
             <h1 className="text-2xl font-display font-bold bk-text-primary">
               Kenali Gaya Belajarmu

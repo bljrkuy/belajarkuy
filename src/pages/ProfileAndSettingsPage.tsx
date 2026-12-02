@@ -5,17 +5,22 @@ import {
   Download,
   KeyRound,
   Lock,
+  Music2,
   Palette,
   Save,
   ShieldAlert,
+  Sparkles,
   Trash2,
   User,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { StudentCard } from '../components/StudentCard';
+import { ThemedAvatar } from '../components/ThemedAvatar';
+import { ThemeCanvasArtwork } from '../components/ThemeCanvasArtwork';
 import { useAuth } from '../contexts/AuthContext';
 import { BADGE_CATALOG, getLevelForXp } from '../lib/levels';
+import { getProfileTheme, PROFILE_THEMES } from '../lib/profileThemes';
 import type {
   AiMemoryItem,
   EducationLevel,
@@ -58,13 +63,18 @@ export function ProfileAndSettingsPage({
     theme,
     setTheme,
     updateProfileData,
+    purchaseProfileTheme,
+    equipProfileTheme,
     requestPasswordReset,
     deleteAccount,
     pushToast,
+    isAdmin,
   } = useAuth();
 
   const [tab, setTab] = useState<'profil' | 'pengaturan'>(initialTab);
   const [saving, setSaving] = useState(false);
+  const [themeShopCategory, setThemeShopCategory] = useState<'all' | 'casual_seasonal' | 'band_lokal'>('all');
+  const [buyingThemeId, setBuyingThemeId] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -241,11 +251,27 @@ export function ProfileAndSettingsPage({
             </div>
 
             <div className="lg:col-span-5 bk-surface rounded-3xl p-6 space-y-5">
-              <div className="flex items-center gap-3">
-                <User className="w-5 h-5 text-cyan-400" />
-                <div>
-                  <h2 className="text-lg font-display font-bold bk-text-primary">Ringkasan Akademik</h2>
-                  <p className="text-xs bk-text-muted">{profile.bio || 'Pelajar aktif BelajarKuy'}</p>
+              <div className="flex items-center gap-3.5">
+                <ThemedAvatar
+                  name={profile.displayName}
+                  avatarUrl={profile.avatarUrl}
+                  themeId={profile.activeProfileTheme}
+                  size="md"
+                />
+                <div className="min-w-0">
+                  <h2 className="text-lg font-display font-bold bk-text-primary flex items-center gap-2">
+                    <User className="w-4 h-4 text-cyan-400 shrink-0" />
+                    Ringkasan Akademik
+                  </h2>
+                  <p className="text-xs bk-text-muted truncate">{profile.bio || 'Pelajar aktif BelajarKuy'}</p>
+                  <p className="text-[11px] text-cyan-300 font-medium mt-0.5 truncate flex items-center gap-1.5">
+                    <ThemeCanvasArtwork
+                      themeId={profile.activeProfileTheme}
+                      mode="emblem"
+                      className="w-4 h-4 rounded-full shrink-0 border border-white/25"
+                    />
+                    <span className="truncate">Tema PFP: {getProfileTheme(profile.activeProfileTheme).name}</span>
+                  </p>
                 </div>
               </div>
 
@@ -287,6 +313,170 @@ export function ProfileAndSettingsPage({
                   <div className="text-[11px] bk-text-muted">Badge Diraih</div>
                 </div>
               </div>
+            </div>
+          </section>
+
+          {/* Toko & Koleksi Tema Profil (Beli dengan XP · Min. 2.000 XP) */}
+          <section className="bk-surface rounded-3xl p-6 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="text-lg font-display font-bold bk-text-primary flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-cyan-400" />
+                  Toko & Koleksi Tema PFP (Tukar XP)
+                </h2>
+                <p className="text-xs bk-text-secondary">
+                  {isAdmin
+                    ? 'Sebagai Admin, seluruh tema PFP berbayar & edisi band lokal terbuka GRATIS (0 XP). Klik Pakai Gratis (Admin) untuk langsung memasangnya!'
+                    : 'Beli bingkai & kartu tema profil menggunakan XP (mulai 2.000 XP). Tema aktif tampil otomatis saat kamu chat di grup komunitas!'}
+                </p>
+              </div>
+              <div className="bk-surface-elevated rounded-2xl px-4 py-2.5 text-right shrink-0">
+                <div className="text-[10px] bk-text-muted uppercase tracking-wider">
+                  {isAdmin ? 'Akses Admin' : 'Saldo XP Kamu'}
+                </div>
+                <div className="text-base font-display font-bold text-cyan-300 font-mono-tabular">
+                  {isAdmin ? 'Semua Tema Gratis' : `${(profile.xp || 0).toLocaleString('id-ID')} XP`}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: 'all', label: `Semua Tema (${PROFILE_THEMES.length})` },
+                  { id: 'casual_seasonal', label: 'Event & Casual' },
+                  { id: 'band_lokal', label: 'Band & Musisi Lokal Indonesia (10)' },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setThemeShopCategory(cat.id)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                    themeShopCategory === cat.id ? 'bk-accent-bg' : 'bk-surface-elevated bk-text-secondary'
+                  }`}
+                >
+                  {cat.id === 'band_lokal' && <Music2 className="w-3.5 h-3.5" />}
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {PROFILE_THEMES.filter((t) => {
+                if (themeShopCategory === 'all') return true;
+                if (themeShopCategory === 'band_lokal') return t.category === 'band_lokal';
+                return t.category === 'casual' || t.category === 'seasonal' || t.category === 'default';
+              }).map((t) => {
+                const ownedList = Array.isArray(profile.ownedProfileThemes) ? profile.ownedProfileThemes : ['default'];
+                const isOwned = t.id === 'default' || ownedList.includes(t.id);
+                const isActive = (profile.activeProfileTheme || 'default') === t.id;
+                const canAfford = isAdmin || (profile.xp || 0) >= t.priceXp;
+                const isBusy = buyingThemeId === t.id;
+
+                return (
+                  <div
+                    key={t.id}
+                    className={`relative overflow-hidden rounded-2xl p-4 space-y-3 border text-white flex flex-col justify-between ${
+                      isActive ? 'border-cyan-400 shadow-lg' : 'border-white/15'
+                    }`}
+                    style={{ background: t.cardBg }}
+                  >
+                    <ThemeCanvasArtwork
+                      themeId={t.id}
+                      mode="card"
+                      className="absolute inset-0 w-full h-full pointer-events-none opacity-85"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/15 pointer-events-none"
+                    />
+
+                    <div className="relative z-10 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <ThemedAvatar
+                          name={profile.displayName}
+                          avatarUrl={profile.avatarUrl}
+                          themeId={t.id}
+                          size="md"
+                        />
+                        <div className="flex flex-col items-end gap-1">
+                          <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-semibold backdrop-blur-sm ${t.badgeBg}`}>
+                            <ThemeCanvasArtwork
+                              themeId={t.id}
+                              mode="emblem"
+                              className="w-3.5 h-3.5 rounded-full shrink-0"
+                            />
+                            <span>{t.badgeText}</span>
+                          </span>
+                          <span className="text-[11px] font-mono-tabular text-slate-200 font-semibold drop-shadow">
+                            {t.priceXp === 0
+                              ? 'Gratis'
+                              : isAdmin
+                                ? 'Gratis (Admin)'
+                                : `${t.priceXp.toLocaleString('id-ID')} XP`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-sm font-display font-bold leading-snug drop-shadow">{t.name}</div>
+                        <p className="text-[11px] text-slate-200/90 leading-relaxed mt-0.5 drop-shadow">{t.subtitle}</p>
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 pt-1">
+                      {isActive ? (
+                        <div className="w-full py-2 rounded-xl bg-emerald-500/30 border border-emerald-400/50 text-emerald-100 text-xs font-semibold text-center backdrop-blur-sm">
+                          Sedang Dipakai
+                        </div>
+                      ) : isOwned ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setBuyingThemeId(t.id);
+                            try {
+                              await equipProfileTheme(t.id, t.name);
+                            } finally {
+                              setBuyingThemeId(null);
+                            }
+                          }}
+                          className="w-full py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-semibold cursor-pointer backdrop-blur-sm"
+                        >
+                          {isBusy ? 'Memasang...' : 'Pakai Tema'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford || isBusy}
+                          onClick={async () => {
+                            setBuyingThemeId(t.id);
+                            try {
+                              await purchaseProfileTheme(t.id, t.priceXp, t.name);
+                            } finally {
+                              setBuyingThemeId(null);
+                            }
+                          }}
+                          className={`w-full py-2 rounded-xl text-xs font-semibold ${
+                            canAfford
+                              ? 'bk-accent-bg cursor-pointer'
+                              : 'bg-black/45 text-slate-300 border border-white/15 cursor-not-allowed'
+                          }`}
+                        >
+                          {isBusy
+                            ? 'Memproses...'
+                            : isAdmin
+                              ? 'Pakai Gratis (Admin)'
+                              : canAfford
+                                ? `Beli ${t.priceXp.toLocaleString('id-ID')} XP`
+                                : `Kurang ${(t.priceXp - (profile.xp || 0)).toLocaleString('id-ID')} XP`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
 

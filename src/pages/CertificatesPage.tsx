@@ -1,15 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Printer, Search, ShieldCheck } from 'lucide-react';
+import { Award, CheckCircle2, Search, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { CertificateCanvasCard } from '../components/CertificateCanvasCard';
 import {
   fetchUserCertificates,
   issueCertificate,
   verifyCertificateById,
-  formatFirestoreTime,
 } from '../lib/firestoreHelpers';
 import type { CertificateRecord, KnowledgeDocument, QuizRecord } from '../types/belajarkuy';
-
-const SEAL_IMAGE = '/src/assets/images/certificate_seal_emblem_1796183029991.jpg';
 
 interface CertificatesPageProps {
   documents: KnowledgeDocument[];
@@ -17,7 +15,7 @@ interface CertificatesPageProps {
 }
 
 export function CertificatesPage({ documents, quizzes }: CertificatesPageProps) {
-  const { firebaseUser, profile, pushToast } = useAuth();
+  const { firebaseUser, profile, isAdmin, pushToast } = useAuth();
   const [certs, setCerts] = useState<CertificateRecord[]>([]);
   const [issuing, setIssuing] = useState(false);
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
@@ -46,7 +44,7 @@ export function CertificatesPage({ documents, quizzes }: CertificatesPageProps) 
           setQrMap((prev) => ({ ...prev, [cert.certId]: data.dataUrl }));
         }
       } catch {
-        // Ignore QR fallback
+        // Fallback QR handled inside CertificateCanvasCard
       }
     });
   }, [certs, qrMap]);
@@ -55,9 +53,9 @@ export function CertificatesPage({ documents, quizzes }: CertificatesPageProps) 
   const totalMeaningfulActivities = documents.length + completedQuizzes;
   const streakDays = profile?.streakDays || 0;
 
-  // Meaningful criteria: 30-day streak OR >= 1500 XP & >= 5 meaningful activities
+  // Meaningful criteria: Admin always eligible, OR 30-day streak OR >= 1500 XP & >= 5 meaningful activities
   const eligible =
-    streakDays >= 30 || ((profile?.xp || 0) >= 1500 && totalMeaningfulActivities >= 5);
+    isAdmin || streakDays >= 30 || ((profile?.xp || 0) >= 1500 && totalMeaningfulActivities >= 5);
 
   const handleIssue = async () => {
     if (!firebaseUser || !profile) return;
@@ -71,7 +69,11 @@ export function CertificatesPage({ documents, quizzes }: CertificatesPageProps) 
     }
     setIssuing(true);
     try {
-      const created = await issueCertificate(firebaseUser.uid, profile, totalMeaningfulActivities);
+      const created = await issueCertificate(
+        firebaseUser.uid,
+        profile,
+        Math.max(1, totalMeaningfulActivities)
+      );
       setCerts((prev) => [created, ...prev]);
       pushToast('Sertifikat Diterbitkan!', `ID Sertifikat: ${created.certId}`, 'success');
     } catch (error) {
@@ -98,10 +100,12 @@ export function CertificatesPage({ documents, quizzes }: CertificatesPageProps) 
             Sertifikat Konsistensi BelajarKuy
           </h1>
           <p className="text-sm bk-text-secondary leading-relaxed">
-            Sertifikat diterbitkan berdasarkan pencapaian belajar nyata (Streak 30 hari atau ≥ 1.500 XP dengan minimal 5 materi/kuis selesai), dilengkapi QR verifikasi unik.
+            Sertifikat diterbitkan berdasarkan pencapaian belajar nyata (Streak 30 hari atau ≥ 1.500 XP dengan minimal 5 materi/kuis selesai), dirender dengan kanvas resmi BelajarKuy dan dilengkapi QR verifikasi unik.
           </p>
           <div className="text-xs font-mono-tabular text-cyan-400 pt-1">
-            Progresmu: Streak {streakDays}/30 hari · {profile?.xp ?? 0}/1500 XP · {totalMeaningfulActivities}/5 aktivitas bermakna
+            {isAdmin
+              ? 'Akses Admin: Terbitkan sertifikat kapan saja tanpa syarat XP/Streak · Pembuatan sertifikat khusus tersedia di Admin Console'
+              : `Progresmu: Streak ${streakDays}/30 hari · ${profile?.xp ?? 0}/1500 XP · ${totalMeaningfulActivities}/5 aktivitas bermakna`}
           </div>
         </div>
         <button
@@ -126,54 +130,12 @@ export function CertificatesPage({ documents, quizzes }: CertificatesPageProps) 
         ) : (
           <div className="space-y-6">
             {certs.map((c) => (
-              <div
+              <CertificateCanvasCard
                 key={c.certId}
-                className="rounded-3xl bg-gradient-to-br from-[#071530] via-[#0d224b] to-[#061024] border border-amber-400/35 p-6 md:p-10 text-white space-y-6 print:border-slate-300"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/15 pb-5">
-                  <div className="flex items-center gap-4">
-                    <img
-                      src={SEAL_IMAGE}
-                      alt="Emblem Sertifikat BelajarKuy"
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 rounded-2xl object-cover border border-amber-300/40"
-                    />
-                    <div>
-                      <div className="text-xs font-mono-tabular text-amber-300">SERTIFIKAT PENCAPAIAN RESMI</div>
-                      <div className="text-lg font-display font-bold">BelajarKuy — No One Is Left Behind</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer print:hidden"
-                  >
-                    <Printer className="w-4 h-4" />
-                    Cetak / Simpan PDF
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs text-slate-300">Diberikan kepada:</div>
-                  <div className="text-3xl font-display font-bold text-white">{c.recipientName}</div>
-                  <div className="text-xs font-mono-tabular text-cyan-300">Student ID: {c.studentId}</div>
-                  <p className="text-sm text-slate-200 pt-2 leading-relaxed">
-                    Telah menyelesaikan <span className="font-semibold">{c.achievementTitle}</span> pada periode {c.periodLabel} dengan total {c.totalActivities} aktivitas pembelajaran terverifikasi.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-end justify-between gap-4 pt-4 border-t border-white/15">
-                  <div className="space-y-1 text-xs text-slate-300">
-                    <div>Diterbitkan: {formatFirestoreTime(c.issuedAt)}</div>
-                    <div className="font-mono-tabular text-amber-300">ID Verifikasi: {c.certId}</div>
-                  </div>
-                  {qrMap[c.certId] && (
-                    <div className="bg-white p-1.5 rounded-xl">
-                      <img src={qrMap[c.certId]} alt="QR Verifikasi Sertifikat" className="w-20 h-20" />
-                    </div>
-                  )}
-                </div>
-              </div>
+                cert={c}
+                qrDataUrl={qrMap[c.certId]}
+                onNotify={pushToast}
+              />
             ))}
           </div>
         )}

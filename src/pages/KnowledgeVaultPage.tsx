@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   BookOpen,
@@ -29,12 +30,14 @@ export function KnowledgeVaultPage({
   onNavigate,
 }: KnowledgeVaultPageProps) {
   const { firebaseUser, authorizedFetch, pushToast } = useAuth();
+  const shouldReduceMotion = useReducedMotion();
   const [searchQuery, setSearchQuery] = useState('');
   const [semanticScores, setSemanticScores] = useState<Record<string, number>>({});
   const [searchingSemantic, setSearchingSemantic] = useState(false);
   const [subjectFilter, setSubjectFilter] = useState('Semua');
   const [nodes, setNodes] = useState<KnowledgeNode[]>([]);
   const [selectedNode, setSelectedNode] = useState<KnowledgeNode | null>(null);
+  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -134,6 +137,7 @@ export function KnowledgeVaultPage({
   const handleDelete = async (docId: string) => {
     if (!firebaseUser) return;
     await deleteVaultDocument(firebaseUser.uid, docId);
+    setConfirmDeleteDocId(null);
     pushToast('Dokumen Dihapus', 'Dokumen telah dihapus dari Knowledge Vault.', 'info');
   };
 
@@ -314,7 +318,7 @@ export function KnowledgeVaultPage({
         )}
       </section>
 
-      {/* Vault Document Grid */}
+      {/* Vault Document Grid (Animated) */}
       <section className="space-y-4">
         <h2 className="text-lg font-display font-bold bk-text-primary">
           Arsip Dokumen Pengetahuan ({filteredDocs.length})
@@ -327,47 +331,81 @@ export function KnowledgeVaultPage({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredDocs.map((d) => {
-              const semScore = semanticScores[d.id];
-              return (
-                <div key={d.id} className="bk-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs bk-text-muted">
-                      <span>{d.subject} · {d.sourceType.toUpperCase()}</span>
-                      <span>{formatFirestoreTime(d.createdAt)}</span>
-                    </div>
-                    <h3 className="text-base font-display font-bold bk-text-primary line-clamp-2">{d.title}</h3>
-                    <p className="text-xs bk-text-secondary line-clamp-3 leading-relaxed">{d.summary}</p>
-                    {semScore !== undefined && (
-                      <div className="text-[11px] font-mono-tabular text-cyan-400">
-                        Relevansi Semantik: {Math.round(semScore * 100)}%
+            <AnimatePresence mode="popLayout">
+              {filteredDocs.map((d, idx) => {
+                const semScore = semanticScores[d.id];
+                const animDur = shouldReduceMotion ? 0 : 0.22;
+                return (
+                  <motion.div
+                    key={d.id}
+                    layout="position"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    transition={{
+                      duration: animDur,
+                      delay: shouldReduceMotion ? 0 : Math.min(idx * 0.035, 0.28),
+                    }}
+                    whileHover={shouldReduceMotion ? undefined : { y: -3 }}
+                    className="bk-surface rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-cyan-400/40 transition-colors"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs bk-text-muted">
+                        <span>{d.subject} · {d.sourceType.toUpperCase()}</span>
+                        <span>{formatFirestoreTime(d.createdAt)}</span>
                       </div>
-                    )}
-                  </div>
+                      <h3 className="text-base font-display font-bold bk-text-primary line-clamp-2">{d.title}</h3>
+                      <p className="text-xs bk-text-secondary line-clamp-3 leading-relaxed">{d.summary}</p>
+                      {semScore !== undefined && (
+                        <div className="text-[11px] font-mono-tabular text-cyan-400">
+                          Relevansi Semantik: {Math.round(semScore * 100)}%
+                        </div>
+                      )}
+                    </div>
 
-                  <div className="pt-3 border-t bk-border flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onOpenDocument(d.id);
-                        onNavigate('belajar');
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bk-accent-bg text-xs font-semibold cursor-pointer"
-                    >
-                      Buka Workspace
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Hapus dokumen"
-                      onClick={() => void handleDelete(d.id)}
-                      className="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                    <div className="pt-3 border-t bk-border flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenDocument(d.id);
+                          onNavigate('belajar');
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bk-accent-bg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Buka Workspace
+                      </button>
+                      {confirmDeleteDocId === d.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(d.id)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteDocId(null)}
+                            className="px-2 py-1 rounded-lg bk-surface-elevated text-xs bk-text-secondary cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Hapus dokumen"
+                          onClick={() => setConfirmDeleteDocId(d.id)}
+                          className="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
           </div>
         )}
       </section>
