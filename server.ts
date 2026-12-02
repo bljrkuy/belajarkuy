@@ -21,6 +21,7 @@ import {
 import {
   processLearningDocument,
   generateTutorReply,
+  generateVisualSceneForTopic,
   generateAdaptiveQuiz,
   evaluateQuizWithDiagnosis,
   generateLearningReport,
@@ -160,7 +161,8 @@ app.post('/api/ai/tutor-chat', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const reply = await generateTutorReply({
+    const includeVisual = req.body?.includeVisual !== false;
+    const result = await generateTutorReply({
       persona,
       mode,
       roomFeature,
@@ -169,12 +171,48 @@ app.post('/api/ai/tutor-chat', requireAuth, async (req: AuthRequest, res) => {
       documentContext: typeof req.body?.documentContext === 'string' ? req.body.documentContext : undefined,
       memoryContext: typeof req.body?.memoryContext === 'string' ? req.body.memoryContext : undefined,
       educationLevel: typeof req.body?.educationLevel === 'string' ? req.body.educationLevel : undefined,
+      includeVisual,
     });
 
-    res.json({ reply, persona, mode });
+    res.json({
+      reply: result.reply,
+      ...(result.visualScene ? { visualScene: result.visualScene } : {}),
+      persona,
+      mode,
+    });
   } catch (error) {
     console.error('Tutor chat error:', error);
     res.status(500).json({ error: error instanceof Error ? error.message : 'Gagal menghubungi AI Tutor.' });
+  }
+});
+
+// Fast On-Demand Canvas Visual Scene Generator
+app.post('/api/ai/visualize-topic', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    if (!checkRateLimit(`vis:${uid}`, 25, 60_000)) {
+      res.status(429).json({ error: 'Terlalu banyak permintaan visual. Tunggu sebentar ya.' });
+      return;
+    }
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const context = typeof req.body?.context === 'string' ? req.body.context.trim() : '';
+    if (!title && !context) {
+      res.status(400).json({ error: 'Judul atau konteks materi wajib diisi.' });
+      return;
+    }
+
+    const visualScene = await generateVisualSceneForTopic({
+      title: title || context.slice(0, 80),
+      subject: typeof req.body?.subject === 'string' ? req.body.subject : undefined,
+      context: context || undefined,
+      educationLevel: typeof req.body?.educationLevel === 'string' ? req.body.educationLevel : undefined,
+    });
+
+    res.json({ visualScene });
+  } catch (error) {
+    console.error('Visualize topic error:', error);
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Gagal membuat visualisasi materi.' });
   }
 });
 

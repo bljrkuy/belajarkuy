@@ -95,6 +95,7 @@ export function ProfileAndSettingsPage({
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [hidePublicIdentity, setHidePublicIdentity] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [avatarUrlInput, setAvatarUrlInput] = useState('');
 
   useEffect(() => {
     setTab(initialTab);
@@ -112,6 +113,7 @@ export function ProfileAndSettingsPage({
     setBio(profile.bio || '');
     setHidePublicIdentity(Boolean(profile.hidePublicIdentity));
     setSoundEnabled(profile.soundEnabled !== false);
+    setAvatarUrlInput(profile.avatarUrl || '');
   }, [profile]);
 
   useEffect(() => {
@@ -156,6 +158,7 @@ export function ProfileAndSettingsPage({
           regency: regency.trim().slice(0, 80),
           province: province.trim().slice(0, 80),
           bio: bio.trim().slice(0, 400),
+          avatarUrl: avatarUrlInput.trim().slice(0, 150000),
           hidePublicIdentity,
           soundEnabled,
         },
@@ -517,6 +520,39 @@ export function ProfileAndSettingsPage({
           {/* Edit Profile & Preferences */}
           <form onSubmit={(e) => void handleSaveSettings(e)} className="lg:col-span-8 bk-surface rounded-3xl p-6 space-y-6">
             <h2 className="text-lg font-display font-bold bk-text-primary">Edit Profil & Akademik</h2>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold bk-text-secondary">Foto Profil Custom (URL Gambar atau Upload File)</label>
+              <div className="flex items-center gap-3">
+                <input
+                  type="url"
+                  value={avatarUrlInput}
+                  onChange={(e) => setAvatarUrlInput(e.target.value)}
+                  placeholder="https://contoh.com/foto.jpg atau unggah file"
+                  className="flex-1 px-3.5 py-2.5 rounded-xl bk-surface-elevated text-sm bk-text-primary"
+                />
+                <label className="px-4 py-2.5 rounded-xl bk-surface-elevated text-xs font-semibold bk-text-primary cursor-pointer hover:bg-white/10 whitespace-nowrap">
+                  Upload File
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') {
+                          setAvatarUrlInput(reader.result);
+                          pushToast('Foto Dipilih', 'Klik Simpan Perubahan di bawah untuk menerapkan.', 'success');
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">

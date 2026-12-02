@@ -14,6 +14,7 @@ import {
   Reply,
   Search,
   Send,
+  Sparkles,
   Trash2,
   Unlock,
   Users,
@@ -23,6 +24,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { CleanChatText } from '../components/CleanChatText';
 import { ThemedAvatar } from '../components/ThemedAvatar';
 import { ThemeCanvasArtwork } from '../components/ThemeCanvasArtwork';
+import { CommunityCanvasModal } from '../components/CommunityCanvasModal';
 import { getProfileTheme } from '../lib/profileThemes';
 import { readApiJson } from '../lib/api';
 import { auth } from '../lib/firebase';
@@ -231,6 +233,8 @@ export function CommunityPage() {
     avatarUrl?: string;
     themeId?: string;
   } | null>(null);
+
+  const [showCanvasModal, setShowCanvasModal] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
@@ -519,6 +523,16 @@ export function CommunityPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCanvasModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bk-surface-elevated text-xs font-semibold text-cyan-300 hover:opacity-90 cursor-pointer shadow-sm border border-cyan-500/25"
+              title="Buka Papan Tulis Kolaborasi"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="hidden sm:inline">Papan Tulis</span>
+            </button>
+
             {isAdmin && (
               <>
                 <button
@@ -1158,6 +1172,13 @@ export function CommunityPage() {
           </div>
         </div>
       )}
+
+      <CommunityCanvasModal
+        roomId={activeRoomId}
+        roomName={activeRoom?.name || activeRoomId}
+        isOpen={showCanvasModal}
+        onClose={() => setShowCanvasModal(false)}
+      />
     </div>
   );
 }

@@ -37,6 +37,7 @@ import type {
   UserNote,
   UserNotification,
   UserProfile,
+  VisualSceneSpec,
 } from '../types/belajarkuy';
 
 function toMillis(ts: unknown): number {
@@ -105,6 +106,72 @@ function nonEmptyString(val: unknown, fallback: string, maxLen: number): string 
   return (s || fallback).slice(0, maxLen);
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+export function sanitizeVisualScenes(scenes?: VisualSceneSpec[]): VisualSceneSpec[] {
+  if (!Array.isArray(scenes)) return [];
+  return scenes
+    .filter((sc) => sc && typeof sc === 'object' && typeof sc.kind === 'string' && typeof sc.title === 'string' && sc.title.trim().length > 0)
+    .slice(0, 3)
+    .map((sc) => stripUndefinedDeep(sc));
+}
+
+const TUTOR_VISUAL_START = '[BKUY_VISUAL]';
+const TUTOR_VISUAL_END = '[/BKUY_VISUAL]';
+
+export function encodeTutorMessageWithVisual(text: string, visualScene?: VisualSceneSpec): string {
+  const cleanText = (text || '').trim();
+  if (!visualScene) return cleanText.slice(0, 20000);
+  const sanitized = sanitizeVisualScenes([visualScene])[0];
+  if (!sanitized) return cleanText.slice(0, 20000);
+  const block = `\n\n${TUTOR_VISUAL_START}${JSON.stringify(sanitized)}${TUTOR_VISUAL_END}`;
+  if (cleanText.length + block.length <= 19800) {
+    return `${cleanText}${block}`;
+  }
+  const availableTextLen = Math.max(200, 19800 - block.length);
+  if (block.length > 18500) {
+    return cleanText.slice(0, 20000);
+  }
+  return `${cleanText.slice(0, availableTextLen).trim()}${block}`;
+}
+
+export function decodeTutorMessageWithVisual(rawContent: string): {
+  text: string;
+  visualScene?: VisualSceneSpec;
+} {
+  const raw = rawContent || '';
+  const startIdx = raw.indexOf(TUTOR_VISUAL_START);
+  const endIdx = raw.indexOf(TUTOR_VISUAL_END);
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    return { text: raw };
+  }
+  const jsonSlice = raw.slice(startIdx + TUTOR_VISUAL_START.length, endIdx).trim();
+  const cleanText = `${raw.slice(0, startIdx)}${raw.slice(endIdx + TUTOR_VISUAL_END.length)}`.trim();
+  try {
+    const parsed = JSON.parse(jsonSlice) as VisualSceneSpec;
+    const valid = sanitizeVisualScenes([parsed])[0];
+    return { text: cleanText, visualScene: valid };
+  } catch {
+    return { text: cleanText || raw };
+  }
+}
+
 export async function saveProcessedDocumentToVault(
   uid: string,
   payload: Omit<KnowledgeDocument, 'id' | 'uid' | 'createdAt' | 'updatedAt'>
@@ -148,10 +215,18 @@ export async function saveProcessedDocumentToVault(
         .slice(0, 15)
     : [];
 
-  const safeMindMap = {
+  const safeVisualScenes = sanitizeVisualScenes(payload.mindMap?.visualScenes);
+  const safeMindMap: {
+    center: string;
+    branches: Array<{ title: string; children: string[] }>;
+    visualScenes?: VisualSceneSpec[];
+  } = {
     center: nonEmptyString(payload.mindMap?.center, safeTitle, 160),
     branches: safeBranches,
   };
+  if (safeVisualScenes.length > 0) {
+    safeMindMap.visualScenes = safeVisualScenes;
+  }
 
   const safeReferences = Array.isArray(payload.references)
     ? payload.references
@@ -223,6 +298,29 @@ export async function saveProcessedDocumentToVault(
     return docRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function saveDocumentVisualScenes(
+  uid: string,
+  docId: string,
+  currentMindMap: KnowledgeDocument['mindMap'] | undefined,
+  visualScenes: VisualSceneSpec[]
+) {
+  const path = `users/${uid}/documents/${docId}`;
+  const cleanScenes = sanitizeVisualScenes(visualScenes);
+  const nextMindMap = {
+    center: nonEmptyString(currentMindMap?.center, 'Peta Konsep Belajar', 160),
+    branches: Array.isArray(currentMindMap?.branches) ? currentMindMap.branches : [],
+    ...(cleanScenes.length > 0 ? { visualScenes: cleanScenes } : {}),
+  };
+  try {
+    await updateDoc(doc(db, 'users', uid, 'documents', docId), {
+      mindMap: nextMindMap,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

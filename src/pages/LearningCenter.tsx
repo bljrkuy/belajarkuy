@@ -33,14 +33,17 @@ import { useAuth } from '../contexts/AuthContext';
 import { BkuyLoader } from '../components/BkuyLoader';
 import { CleanChatText } from '../components/CleanChatText';
 import { SmartHighlightReader } from '../components/SmartHighlightReader';
+import { VisualConceptCanvas } from '../components/VisualConceptCanvas';
 import { cleanReadableText } from '../lib/formatChatText';
 import { readApiJson } from '../lib/api';
+import { inferVisualSceneFromTopic } from '../lib/visualCanvasRenderer';
 import {
   deleteUserNote,
   deleteVaultDocument,
   formatFirestoreTime,
   parseSmartHighlightPoints,
   removeSmartHighlightPoint,
+  saveDocumentVisualScenes,
   saveProcessedDocumentToVault,
   saveQuizDraft,
   saveUserNote,
@@ -51,6 +54,7 @@ import type {
   KnowledgeDocument,
   TutorPersonaId,
   UserNote,
+  VisualSceneSpec,
 } from '../types/belajarkuy';
 
 interface LearningCenterProps {
@@ -194,8 +198,11 @@ export function LearningCenter({
   // Tanya AI inside workspace
   const [docPersona, setDocPersona] = useState<TutorPersonaId>('bu_elina');
   const [docChatInput, setDocChatInput] = useState('');
-  const [docChatHistory, setDocChatHistory] = useState<Array<{ sender: 'user' | 'ai'; content: string }>>([]);
+  const [docChatHistory, setDocChatHistory] = useState<
+    Array<{ sender: 'user' | 'ai'; content: string; visualScene?: VisualSceneSpec }>
+  >([]);
   const [docChatLoading, setDocChatLoading] = useState(false);
+  const [regeneratingVisual, setRegeneratingVisual] = useState(false);
 
   // Personal notes
   const [noteTitle, setNoteTitle] = useState('');
@@ -412,17 +419,49 @@ export function LearningCenter({
           mode: 'step_by_step',
           roomFeature: 'tutor',
           message: question,
-          history: docChatHistory,
+          history: docChatHistory.map((m) => ({ sender: m.sender, content: m.content })),
+          includeVisual: true,
           educationLevel: profile?.educationLevel,
           documentContext: `Judul: ${activeDoc.title}\nRingkasan: ${activeDoc.summary}\nSumber: ${activeDoc.sourceExcerpt || ''}\nPembahasan: ${activeDoc.deepExplanation || ''}`,
         }),
       });
-      const data = await readApiJson<{ reply: string }>(resp);
-      setDocChatHistory([...nextHist, { sender: 'ai', content: data.reply }]);
+      const data = await readApiJson<{ reply: string; visualScene?: VisualSceneSpec }>(resp);
+      setDocChatHistory([
+        ...nextHist,
+        { sender: 'ai', content: data.reply, visualScene: data.visualScene },
+      ]);
     } catch (error) {
       pushToast('Tutor AI Gagal', error instanceof Error ? error.message : 'Coba lagi.', 'error');
     } finally {
       setDocChatLoading(false);
+    }
+  };
+
+  const handleRegenerateDocVisual = async () => {
+    if (!activeDoc || !firebaseUser || regeneratingVisual) return;
+    setRegeneratingVisual(true);
+    try {
+      const resp = await authorizedFetch('/api/ai/visualize-topic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: activeDoc.title,
+          subject: activeDoc.subject,
+          context: activeDoc.deepExplanation || activeDoc.summary,
+          educationLevel: activeDoc.educationLevel || profile?.educationLevel,
+        }),
+      });
+      const data = await readApiJson<{ visualScene: VisualSceneSpec }>(resp);
+      if (data.visualScene) {
+        await saveDocumentVisualScenes(firebaseUser.uid, activeDoc.id, activeDoc.mindMap, [
+          data.visualScene,
+        ]);
+        pushToast('Visual Kanvas Diperbarui', 'Gambaran visual baru telah disesuaikan dengan materi ini.', 'success');
+      }
+    } catch (error) {
+      pushToast('Gagal Menyusun Visual', error instanceof Error ? error.message : 'Coba lagi.', 'error');
+    } finally {
+      setRegeneratingVisual(false);
     }
   };
 
@@ -603,6 +642,18 @@ export function LearningCenter({
     ? documents.find((d) => d.id === activeQuickNote.documentId) || null
     : null;
   const structuredSummary = activeDoc ? parseStructuredSummary(activeDoc.summary) : null;
+  const docVisualScenes: VisualSceneSpec[] = activeDoc
+    ? activeDoc.mindMap?.visualScenes && activeDoc.mindMap.visualScenes.length > 0
+      ? activeDoc.mindMap.visualScenes
+      : [
+          inferVisualSceneFromTopic(
+            activeDoc.title,
+            activeDoc.subject,
+            activeDoc.summary,
+            activeDoc.deepExplanation || ''
+          ),
+        ]
+    : [];
 
   const animDuration = shouldReduceMotion ? 0 : 0.22;
 
@@ -1491,6 +1542,15 @@ export function LearningCenter({
                         </div>
                       </div>
 
+                      {docVisualScenes.length > 0 && (
+                        <VisualConceptCanvas
+                          scenes={docVisualScenes}
+                          title="Visualisasi Materi (Kanvas Interaktif)"
+                          onRegenerate={() => void handleRegenerateDocVisual()}
+                          regenerating={regeneratingVisual}
+                        />
+                      )}
+
                       <div className="bk-surface-elevated rounded-2xl p-5 md:p-6">
                         <SmartHighlightReader
                           text={activeDoc.deepExplanation || activeDoc.summary}
@@ -1817,11 +1877,14 @@ export function LearningCenter({
                           docChatHistory.map((m, i) => (
                             <div key={i} className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
                               <div
-                                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                                className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed space-y-2.5 ${
                                   m.sender === 'user' ? 'bk-accent-bg whitespace-pre-line' : 'bk-surface bk-text-primary'
                                 }`}
                               >
                                 {m.sender === 'user' ? m.content : <CleanChatText text={m.content} />}
+                                {m.sender === 'ai' && m.visualScene && (
+                                  <VisualConceptCanvas compact scenes={[m.visualScene]} />
+                                )}
                               </div>
                             </div>
                           ))

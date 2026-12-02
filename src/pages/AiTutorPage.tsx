@@ -3,6 +3,7 @@ import {
   Brain,
   Edit3,
   History,
+  Layers,
   Loader2,
   Mic,
   MicOff,
@@ -10,6 +11,7 @@ import {
   Plus,
   Send,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -17,11 +19,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { CleanChatText } from '../components/CleanChatText';
+import { VisualConceptCanvas } from '../components/VisualConceptCanvas';
 import { readApiJson } from '../lib/api';
 import {
   appendTutorMessage,
   createTutorSession,
+  decodeTutorMessageWithVisual,
   deleteAiMemory,
+  encodeTutorMessageWithVisual,
   saveAiMemory,
   saveProcessedDocumentToVault,
   subscribeTutorMessages,
@@ -34,6 +39,7 @@ import type {
   TutorMessage,
   TutorPersonaId,
   TutorSession,
+  VisualSceneSpec,
 } from '../types/belajarkuy';
 
 const BU_ELINA_IMG = '/src/assets/images/tutor_bu_elina_1796183028939.jpg';
@@ -74,9 +80,12 @@ export function AiTutorPage({ documents, memories, sessions }: AiTutorPageProps)
   const [sending, setSending] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
 
-  // Voice Tutor state
+  // Voice & Visual Tutor state
   const [listening, setListening] = useState(false);
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(false);
+  const [includeVisual, setIncludeVisual] = useState(true);
+  const [visualizingMsgId, setVisualizingMsgId] = useState<string | null>(null);
+  const [manualVisualByMsgId, setManualVisualByMsgId] = useState<Record<string, VisualSceneSpec>>({});
 
   // Collapsible drawers (keep chat spacious)
   const [activeDrawer, setActiveDrawer] = useState<'none' | 'sessions' | 'memory' | 'settings'>('none');
@@ -211,19 +220,23 @@ export function AiTutorPage({ documents, memories, sessions }: AiTutorPageProps)
           mode,
           roomFeature,
           message: userText,
-          history: messages.slice(-10).map((m) => ({ sender: m.sender, content: m.content })),
+          history: messages.slice(-10).map((m) => ({
+            sender: m.sender,
+            content: decodeTutorMessageWithVisual(m.content).text,
+          })),
+          includeVisual,
           documentContext: docContext,
           memoryContext: memorySummary || undefined,
           educationLevel: profile?.educationLevel,
         }),
       });
 
-      const data = await readApiJson<{ reply: string }>(resp);
+      const data = await readApiJson<{ reply: string; visualScene?: VisualSceneSpec }>(resp);
 
       await appendTutorMessage(firebaseUser.uid, sessionId, {
         sender: 'ai',
         persona,
-        content: data.reply,
+        content: encodeTutorMessageWithVisual(data.reply, data.visualScene),
       });
 
       speakReply(data.reply);
@@ -348,6 +361,32 @@ export function AiTutorPage({ documents, memories, sessions }: AiTutorPageProps)
     pushToast('Memori AI Diperbarui', 'BelajarKuy menyesuaikan sesi berikutnya berdasarkan koreksimu.', 'success');
   };
 
+  const handleVisualizeExistingMessage = async (msgId: string, plainText: string) => {
+    if (!plainText.trim() || visualizingMsgId) return;
+    setVisualizingMsgId(msgId);
+    try {
+      const activeDoc = documents.find((d) => d.id === selectedDocId);
+      const resp = await authorizedFetch('/api/ai/visualize-topic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: activeDoc?.title || plainText.slice(0, 70),
+          subject: activeDoc?.subject || 'Umum',
+          context: plainText.slice(0, 2500),
+          educationLevel: profile?.educationLevel,
+        }),
+      });
+      const data = await readApiJson<{ visualScene: VisualSceneSpec }>(resp);
+      if (data.visualScene) {
+        setManualVisualByMsgId((prev) => ({ ...prev, [msgId]: data.visualScene }));
+      }
+    } catch (error) {
+      pushToast('Gagal Membuat Visual', error instanceof Error ? error.message : 'Coba lagi.', 'error');
+    } finally {
+      setVisualizingMsgId(null);
+    }
+  };
+
   const tutorName = persona === 'bu_elina' ? 'Bu Elina' : 'Kak Handi';
   const tutorAvatar = persona === 'bu_elina' ? BU_ELINA_IMG : KAK_HANDI_IMG;
   const activeDocTitle = documents.find((d) => d.id === selectedDocId)?.title;
@@ -436,6 +475,17 @@ export function AiTutorPage({ documents, memories, sessions }: AiTutorPageProps)
             >
               <Brain className="w-3.5 h-3.5" />
               Memori
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncludeVisual((v) => !v)}
+              title="Sertakan visualisasi kanvas otomatis saat menjelaskan"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap ${
+                includeVisual ? 'bk-accent-bg' : 'bk-surface-elevated bk-text-secondary'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Visual Kanvas
             </button>
             <button
               type="button"
@@ -678,12 +728,15 @@ export function AiTutorPage({ documents, memories, sessions }: AiTutorPageProps)
             if (isUser) {
               return (
                 <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[80%] sm:max-w-[70%] rounded-2xl rounded-tr-sm px-4 py-3 text-sm bk-accent-bg leading-relaxed whitespace-pre-line">
+                  <div className="max-w-[80%] sm:max-w-[70%] rounded-2xl rounded-tr-sm px-4 py-3 text-sm bk-accent-bg leading-relaxed whitespace-pre-line font-apple-emoji">
                     {m.content}
                   </div>
                 </div>
               );
             }
+
+            const decoded = decodeTutorMessageWithVisual(m.content);
+            const msgVisual = decoded.visualScene || manualVisualByMsgId[m.id];
 
             return (
               <div key={m.id} className="flex items-start gap-3">
@@ -693,9 +746,23 @@ export function AiTutorPage({ documents, memories, sessions }: AiTutorPageProps)
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 rounded-full object-cover shrink-0 mt-0.5"
                 />
-                <div className="max-w-[85%] sm:max-w-[72ch] rounded-2xl rounded-tl-sm px-4 py-3 text-sm bk-surface-elevated bk-text-primary space-y-1">
-                  <div className="text-[11px] font-semibold text-cyan-400">{msgName}</div>
-                  <CleanChatText text={m.content} />
+                <div className="max-w-[90%] sm:max-w-[78ch] rounded-2xl rounded-tl-sm px-4 py-3 text-sm bk-surface-elevated bk-text-primary space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-cyan-400">{msgName}</span>
+                    {!msgVisual && (
+                      <button
+                        type="button"
+                        disabled={visualizingMsgId === m.id}
+                        onClick={() => void handleVisualizeExistingMessage(m.id, decoded.text)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bk-surface text-[11px] font-medium text-cyan-300 hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                      >
+                        <Sparkles className={`w-3 h-3 ${visualizingMsgId === m.id ? 'animate-spin' : ''}`} />
+                        {visualizingMsgId === m.id ? 'Menyusun Visual...' : 'Visualkan Penjelasan'}
+                      </button>
+                    )}
+                  </div>
+                  <CleanChatText text={decoded.text} />
+                  {msgVisual && <VisualConceptCanvas compact scenes={[msgVisual]} />}
                 </div>
               </div>
             );

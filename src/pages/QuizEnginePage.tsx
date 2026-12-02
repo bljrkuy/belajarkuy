@@ -20,7 +20,9 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { BkuyLoader } from '../components/BkuyLoader';
 import { CleanChatText } from '../components/CleanChatText';
+import { VisualConceptCanvas } from '../components/VisualConceptCanvas';
 import { cleanReadableText } from '../lib/formatChatText';
+import { inferVisualSceneFromTopic } from '../lib/visualCanvasRenderer';
 import { readApiJson } from '../lib/api';
 import {
   completeQuizRecord,
@@ -835,10 +837,15 @@ export function QuizEnginePage({
                     transition={{ duration: animDuration }}
                     className="space-y-5"
                   >
-                    <div className="space-y-2">
+                    <div className="space-y-3">
                       <div className="text-xs bk-text-muted">
                         Pertanyaan Nomor {currentQuestionIdx + 1} · {currentQuestion.competency}
                       </div>
+                      <VisualConceptCanvas
+                        compact
+                        scenes={[inferVisualSceneFromTopic(currentQuestion.prompt, activeQuiz.subject)]}
+                        title="Visualisasi Soal Kuis"
+                      />
                       <p className="text-base sm:text-lg font-medium bk-text-primary leading-relaxed">
                         {cleanReadableText(currentQuestion.prompt)}
                       </p>

@@ -99,6 +99,87 @@ export interface KnowledgeConcept {
   relatedLabels: string[];
 }
 
+export type VisualSceneKind =
+  | 'geometry_2d'
+  | 'geometry_3d'
+  | 'coordinate_graph'
+  | 'physics_diagram'
+  | 'science_cycle'
+  | 'atom_molecule'
+  | 'cell_biology'
+  | 'solar_system'
+  | 'flow_chart'
+  | 'bar_chart'
+  | 'character_scene'
+  | 'custom_primitives';
+
+export interface VisualPrimitive {
+  shape: 'rect' | 'rounded_rect' | 'circle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'arc' | 'text';
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  x2?: number;
+  y2?: number;
+  radius?: number;
+  fill?: string;
+  stroke?: string;
+  label?: string;
+  sublabel?: string;
+  motion?: 'none' | 'float' | 'pulse' | 'orbit';
+}
+
+export interface VisualCharacterSpec {
+  name: string;
+  role: 'student' | 'teacher' | 'mentor' | 'scientist' | 'historical' | 'farmer' | 'astronaut' | 'robot';
+  pose: 'explaining' | 'thinking' | 'pointing' | 'happy' | 'walking';
+  x: number;
+  y: number;
+  shirtColor?: string;
+  speech?: string;
+  prop?: 'book' | 'globe' | 'flask' | 'calculator' | 'apple' | 'scale' | 'scroll' | 'none';
+}
+
+export interface VisualCallout {
+  label: string;
+  detail: string;
+}
+
+export interface VisualSceneSpec {
+  kind: VisualSceneKind;
+  title: string;
+  subtitle?: string;
+  backdrop?: 'blueprint' | 'classroom' | 'lab' | 'nature' | 'space' | 'market' | 'history';
+  shapeName?:
+    | 'segitiga_siku'
+    | 'segitiga'
+    | 'persegi'
+    | 'persegi_panjang'
+    | 'lingkaran'
+    | 'trapesium'
+    | 'jajar_genjang'
+    | 'belah_ketupat'
+    | 'kubus'
+    | 'balok'
+    | 'tabung'
+    | 'kerucut'
+    | 'bola'
+    | 'limas'
+    | 'prisma';
+  dimensions?: Array<{ symbol: string; label: string; value: string }>;
+  graphType?: 'linear' | 'quadratic' | 'sine' | 'supply_demand' | 'growth';
+  graphFormula?: string;
+  chartBars?: Array<{ label: string; value: number; unit?: string; color?: string }>;
+  cycleSteps?: Array<{ title: string; detail?: string }>;
+  atomProtons?: number;
+  atomElectrons?: number;
+  physicsScenario?: 'newton_push' | 'inclined_plane' | 'gravity_fall' | 'circuit' | 'wave' | 'lever';
+  characters?: VisualCharacterSpec[];
+  primitives?: VisualPrimitive[];
+  annotations?: VisualCallout[];
+  interactiveHint?: string;
+}
+
 export interface KnowledgeDocument {
   id: string;
   uid: string;
@@ -119,6 +200,7 @@ export interface KnowledgeDocument {
   mindMap?: {
     center: string;
     branches: Array<{ title: string; children: string[] }>;
+    visualScenes?: VisualSceneSpec[];
   };
   references?: Array<{ section: string; excerpt: string }>;
   masteryScore?: number;

@@ -85,6 +85,10 @@
   color: var(--text-primary);
 }
 
+.font-apple-emoji {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
+}
+
 .bk-surface {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);

@@ -165,7 +165,8 @@ const PLAIN_READABLE_STYLE = `Aturan Penulisan Wajib:
 - Langsung ke inti, ringkas, dan jelas (tanpa bertele-tele atau pembukaan berpanjang-panjang).
 - DILARANG menulis kode LaTeX seperti \\frac{a}{b}, \\sqrt{x}, \\times, $...$, $$...$$, atau kurung kurawal {} rumus.
 - Tulis rumus dengan simbol biasa yang langsung terbaca manusia: contoh 1/2, (a + b)/c, a² + b² = c², √16 = 4, 3 × 4, 10 ÷ 2, π ≈ 3,14.
-- Kurangi simbol markdown berlebihan (jangan pakai ###, ---, ***, >, atau backtick \`). Gunakan paragraf pendek atau poin bernomor rapi.`;
+- Kurangi simbol markdown berlebihan (jangan pakai ###, ---, ***, >, atau backtick \`). Gunakan paragraf pendek atau poin bernomor rapi.
+- Gunakan emoji seminimal mungkin (atau tidak sama sekali) agar penjelasan terasa profesional, bersih, dan akademis.`;
 
 export interface AiTelemetryRecord {
   id: string;
@@ -252,6 +253,415 @@ const ROOM_FEATURE_PROMPTS: Record<RoomFeatureId, string> = {
   real_life: 'Konteks Fitur: REAL-LIFE APPLICATION — berikan tantangan nyata agar pengguna mempraktikkan materi di rumah, sekolah, kampus, atau masyarakat Indonesia.',
 };
 
+export type VisualSceneKind =
+  | 'geometry_2d'
+  | 'geometry_3d'
+  | 'coordinate_graph'
+  | 'physics_diagram'
+  | 'science_cycle'
+  | 'atom_molecule'
+  | 'cell_biology'
+  | 'solar_system'
+  | 'flow_chart'
+  | 'bar_chart'
+  | 'character_scene'
+  | 'custom_primitives';
+
+export interface VisualPrimitive {
+  shape: 'rect' | 'rounded_rect' | 'circle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'arc' | 'text';
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  x2?: number;
+  y2?: number;
+  radius?: number;
+  fill?: string;
+  stroke?: string;
+  label?: string;
+  sublabel?: string;
+  motion?: 'none' | 'float' | 'pulse' | 'orbit';
+}
+
+export interface VisualCharacterSpec {
+  name: string;
+  role: 'student' | 'teacher' | 'mentor' | 'scientist' | 'historical' | 'farmer' | 'astronaut' | 'robot';
+  pose: 'explaining' | 'thinking' | 'pointing' | 'happy' | 'walking';
+  x: number;
+  y: number;
+  shirtColor?: string;
+  speech?: string;
+  prop?: 'book' | 'globe' | 'flask' | 'calculator' | 'apple' | 'scale' | 'scroll' | 'none';
+}
+
+export interface VisualSceneSpec {
+  kind: VisualSceneKind;
+  title: string;
+  subtitle?: string;
+  backdrop?: 'blueprint' | 'classroom' | 'lab' | 'nature' | 'space' | 'market' | 'history';
+  shapeName?:
+    | 'segitiga_siku'
+    | 'segitiga'
+    | 'persegi'
+    | 'persegi_panjang'
+    | 'lingkaran'
+    | 'trapesium'
+    | 'jajar_genjang'
+    | 'belah_ketupat'
+    | 'kubus'
+    | 'balok'
+    | 'tabung'
+    | 'kerucut'
+    | 'bola'
+    | 'limas'
+    | 'prisma';
+  dimensions?: Array<{ symbol: string; label: string; value: string }>;
+  graphType?: 'linear' | 'quadratic' | 'sine' | 'supply_demand' | 'growth';
+  graphFormula?: string;
+  chartBars?: Array<{ label: string; value: number; unit?: string; color?: string }>;
+  cycleSteps?: Array<{ title: string; detail?: string }>;
+  atomProtons?: number;
+  atomElectrons?: number;
+  physicsScenario?: 'newton_push' | 'inclined_plane' | 'gravity_fall' | 'circuit' | 'wave' | 'lever';
+  characters?: VisualCharacterSpec[];
+  primitives?: VisualPrimitive[];
+  annotations?: Array<{ label: string; detail: string }>;
+  interactiveHint?: string;
+}
+
+const VALID_SCENE_KINDS = new Set<VisualSceneKind>([
+  'geometry_2d',
+  'geometry_3d',
+  'coordinate_graph',
+  'physics_diagram',
+  'science_cycle',
+  'atom_molecule',
+  'cell_biology',
+  'solar_system',
+  'flow_chart',
+  'bar_chart',
+  'character_scene',
+  'custom_primitives',
+]);
+
+const VALID_BACKDROPS = new Set(['blueprint', 'classroom', 'lab', 'nature', 'space', 'market', 'history']);
+const VALID_SHAPES = new Set([
+  'segitiga_siku',
+  'segitiga',
+  'persegi',
+  'persegi_panjang',
+  'lingkaran',
+  'trapesium',
+  'jajar_genjang',
+  'belah_ketupat',
+  'kubus',
+  'balok',
+  'tabung',
+  'kerucut',
+  'bola',
+  'limas',
+  'prisma',
+]);
+const VALID_GRAPH_TYPES = new Set(['linear', 'quadratic', 'sine', 'supply_demand', 'growth']);
+const VALID_PHYSICS_SCENARIOS = new Set(['newton_push', 'inclined_plane', 'gravity_fall', 'circuit', 'wave', 'lever']);
+const VALID_CHAR_ROLES = new Set(['student', 'teacher', 'mentor', 'scientist', 'historical', 'farmer', 'astronaut', 'robot']);
+const VALID_CHAR_POSES = new Set(['explaining', 'thinking', 'pointing', 'happy', 'walking']);
+const VALID_CHAR_PROPS = new Set(['book', 'globe', 'flask', 'calculator', 'apple', 'scale', 'scroll', 'none']);
+const VALID_PRIMITIVE_SHAPES = new Set(['rect', 'rounded_rect', 'circle', 'ellipse', 'triangle', 'line', 'arrow', 'arc', 'text']);
+const VALID_PRIMITIVE_MOTIONS = new Set(['none', 'float', 'pulse', 'orbit']);
+
+function clampPercent(val: unknown, fallback = 50): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(4, Math.min(96, Math.round(n * 10) / 10));
+}
+
+function sanitizeServerVisualScene(raw: unknown): VisualSceneSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const rawKind = typeof r.kind === 'string' ? r.kind.trim() : '';
+  const kind: VisualSceneKind = VALID_SCENE_KINDS.has(rawKind as VisualSceneKind)
+    ? (rawKind as VisualSceneKind)
+    : 'character_scene';
+  const title = cleanReadableMathText(typeof r.title === 'string' ? r.title : '').slice(0, 110);
+  if (!title) return undefined;
+
+  const scene: VisualSceneSpec = {
+    kind,
+    title,
+  };
+
+  if (typeof r.subtitle === 'string' && r.subtitle.trim()) {
+    scene.subtitle = cleanReadableMathText(r.subtitle).slice(0, 140);
+  }
+  if (typeof r.backdrop === 'string' && VALID_BACKDROPS.has(r.backdrop)) {
+    scene.backdrop = r.backdrop as VisualSceneSpec['backdrop'];
+  }
+  if (typeof r.shapeName === 'string' && VALID_SHAPES.has(r.shapeName)) {
+    scene.shapeName = r.shapeName as VisualSceneSpec['shapeName'];
+  }
+  if (typeof r.graphType === 'string' && VALID_GRAPH_TYPES.has(r.graphType)) {
+    scene.graphType = r.graphType as VisualSceneSpec['graphType'];
+  }
+  if (typeof r.graphFormula === 'string' && r.graphFormula.trim()) {
+    scene.graphFormula = cleanReadableMathText(r.graphFormula).slice(0, 80);
+  }
+  if (typeof r.physicsScenario === 'string' && VALID_PHYSICS_SCENARIOS.has(r.physicsScenario)) {
+    scene.physicsScenario = r.physicsScenario as VisualSceneSpec['physicsScenario'];
+  }
+  if (Number.isFinite(Number(r.atomProtons)) && Number(r.atomProtons) > 0) {
+    scene.atomProtons = Math.max(1, Math.min(20, Math.round(Number(r.atomProtons))));
+  }
+  if (Number.isFinite(Number(r.atomElectrons)) && Number(r.atomElectrons) > 0) {
+    scene.atomElectrons = Math.max(1, Math.min(20, Math.round(Number(r.atomElectrons))));
+  }
+  if (typeof r.interactiveHint === 'string' && r.interactiveHint.trim()) {
+    scene.interactiveHint = cleanReadableMathText(r.interactiveHint).slice(0, 160);
+  }
+
+  if (Array.isArray(r.dimensions)) {
+    const dims = r.dimensions
+      .filter((d) => d && typeof d === 'object')
+      .map((d) => {
+        const item = d as Record<string, unknown>;
+        return {
+          symbol: cleanReadableMathText(String(item.symbol || '')).slice(0, 20),
+          label: cleanReadableMathText(String(item.label || '')).slice(0, 48),
+          value: cleanReadableMathText(String(item.value || '')).slice(0, 48),
+        };
+      })
+      .filter((d) => d.symbol && d.value)
+      .slice(0, 6);
+    if (dims.length > 0) scene.dimensions = dims;
+  }
+
+  if (Array.isArray(r.chartBars)) {
+    const bars = r.chartBars
+      .filter((b) => b && typeof b === 'object')
+      .map((b) => {
+        const item = b as Record<string, unknown>;
+        const bar: { label: string; value: number; unit?: string; color?: string } = {
+          label: cleanReadableMathText(String(item.label || '')).slice(0, 32),
+          value: Number.isFinite(Number(item.value)) ? Number(item.value) : 0,
+        };
+        if (typeof item.unit === 'string' && item.unit.trim()) bar.unit = item.unit.trim().slice(0, 16);
+        if (typeof item.color === 'string' && item.color.trim()) bar.color = item.color.trim().slice(0, 24);
+        return bar;
+      })
+      .filter((b) => b.label)
+      .slice(0, 7);
+    if (bars.length > 0) scene.chartBars = bars;
+  }
+
+  if (Array.isArray(r.cycleSteps)) {
+    const steps = r.cycleSteps
+      .filter((s) => s && typeof s === 'object')
+      .map((s) => {
+        const item = s as Record<string, unknown>;
+        const step: { title: string; detail?: string } = {
+          title: cleanReadableMathText(String(item.title || '')).slice(0, 48),
+        };
+        if (typeof item.detail === 'string' && item.detail.trim()) {
+          step.detail = cleanReadableMathText(item.detail).slice(0, 80);
+        }
+        return step;
+      })
+      .filter((s) => s.title)
+      .slice(0, 6);
+    if (steps.length > 0) scene.cycleSteps = steps;
+  }
+
+  if (Array.isArray(r.characters)) {
+    const chars = r.characters
+      .filter((c) => c && typeof c === 'object')
+      .map((c) => {
+        const item = c as Record<string, unknown>;
+        const charSpec: VisualCharacterSpec = {
+          name: cleanReadableMathText(String(item.name || 'Pelajar')).slice(0, 36),
+          role: VALID_CHAR_ROLES.has(String(item.role)) ? (String(item.role) as VisualCharacterSpec['role']) : 'student',
+          pose: VALID_CHAR_POSES.has(String(item.pose)) ? (String(item.pose) as VisualCharacterSpec['pose']) : 'explaining',
+          x: clampPercent(item.x, 30),
+          y: clampPercent(item.y, 62),
+        };
+        if (typeof item.shirtColor === 'string' && item.shirtColor.trim()) {
+          charSpec.shirtColor = item.shirtColor.trim().slice(0, 24);
+        }
+        if (typeof item.speech === 'string' && item.speech.trim()) {
+          charSpec.speech = cleanReadableMathText(item.speech).slice(0, 64);
+        }
+        if (typeof item.prop === 'string' && VALID_CHAR_PROPS.has(item.prop)) {
+          charSpec.prop = item.prop as VisualCharacterSpec['prop'];
+        }
+        return charSpec;
+      })
+      .slice(0, 4);
+    if (chars.length > 0) scene.characters = chars;
+  }
+
+  if (Array.isArray(r.primitives)) {
+    const prims = r.primitives
+      .filter((p) => p && typeof p === 'object')
+      .map((p) => {
+        const item = p as Record<string, unknown>;
+        const shape = VALID_PRIMITIVE_SHAPES.has(String(item.shape))
+          ? (String(item.shape) as VisualPrimitive['shape'])
+          : 'rounded_rect';
+        const prim: VisualPrimitive = {
+          shape,
+          x: clampPercent(item.x, 50),
+          y: clampPercent(item.y, 50),
+        };
+        if (Number.isFinite(Number(item.w))) prim.w = Math.max(2, Math.min(80, Number(item.w)));
+        if (Number.isFinite(Number(item.h))) prim.h = Math.max(2, Math.min(80, Number(item.h)));
+        if (Number.isFinite(Number(item.x2))) prim.x2 = clampPercent(item.x2, 70);
+        if (Number.isFinite(Number(item.y2))) prim.y2 = clampPercent(item.y2, 50);
+        if (Number.isFinite(Number(item.radius))) prim.radius = Math.max(2, Math.min(40, Number(item.radius)));
+        if (typeof item.fill === 'string' && item.fill.trim()) prim.fill = item.fill.trim().slice(0, 36);
+        if (typeof item.stroke === 'string' && item.stroke.trim()) prim.stroke = item.stroke.trim().slice(0, 36);
+        if (typeof item.label === 'string' && item.label.trim()) prim.label = cleanReadableMathText(item.label).slice(0, 48);
+        if (typeof item.sublabel === 'string' && item.sublabel.trim()) prim.sublabel = cleanReadableMathText(item.sublabel).slice(0, 48);
+        if (typeof item.motion === 'string' && VALID_PRIMITIVE_MOTIONS.has(item.motion)) {
+          prim.motion = item.motion as VisualPrimitive['motion'];
+        }
+        return prim;
+      })
+      .slice(0, 14);
+    if (prims.length > 0) scene.primitives = prims;
+  }
+
+  if (Array.isArray(r.annotations)) {
+    const anns = r.annotations
+      .filter((a) => a && typeof a === 'object')
+      .map((a) => {
+        const item = a as Record<string, unknown>;
+        return {
+          label: cleanReadableMathText(String(item.label || '')).slice(0, 40),
+          detail: cleanReadableMathText(String(item.detail || '')).slice(0, 140),
+        };
+      })
+      .filter((a) => a.label && a.detail)
+      .slice(0, 5);
+    if (anns.length > 0) scene.annotations = anns;
+  }
+
+  return scene;
+}
+
+const VISUAL_SCENE_SCHEMA = {
+  type: Type.OBJECT,
+  required: ['kind', 'title'],
+  properties: {
+    kind: { type: Type.STRING },
+    title: { type: Type.STRING },
+    subtitle: { type: Type.STRING },
+    backdrop: { type: Type.STRING },
+    shapeName: { type: Type.STRING },
+    dimensions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        required: ['symbol', 'label', 'value'],
+        properties: {
+          symbol: { type: Type.STRING },
+          label: { type: Type.STRING },
+          value: { type: Type.STRING },
+        },
+      },
+    },
+    graphType: { type: Type.STRING },
+    graphFormula: { type: Type.STRING },
+    chartBars: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        required: ['label', 'value'],
+        properties: {
+          label: { type: Type.STRING },
+          value: { type: Type.NUMBER },
+          unit: { type: Type.STRING },
+        },
+      },
+    },
+    cycleSteps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        required: ['title'],
+        properties: {
+          title: { type: Type.STRING },
+          detail: { type: Type.STRING },
+        },
+      },
+    },
+    atomProtons: { type: Type.INTEGER },
+    atomElectrons: { type: Type.INTEGER },
+    physicsScenario: { type: Type.STRING },
+    characters: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        required: ['name', 'role', 'pose', 'x', 'y'],
+        properties: {
+          name: { type: Type.STRING },
+          role: { type: Type.STRING },
+          pose: { type: Type.STRING },
+          x: { type: Type.NUMBER },
+          y: { type: Type.NUMBER },
+          speech: { type: Type.STRING },
+          prop: { type: Type.STRING },
+        },
+      },
+    },
+    primitives: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        required: ['shape', 'x', 'y'],
+        properties: {
+          shape: { type: Type.STRING },
+          x: { type: Type.NUMBER },
+          y: { type: Type.NUMBER },
+          w: { type: Type.NUMBER },
+          h: { type: Type.NUMBER },
+          x2: { type: Type.NUMBER },
+          y2: { type: Type.NUMBER },
+          radius: { type: Type.NUMBER },
+          fill: { type: Type.STRING },
+          stroke: { type: Type.STRING },
+          label: { type: Type.STRING },
+          motion: { type: Type.STRING },
+        },
+      },
+    },
+    annotations: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        required: ['label', 'detail'],
+        properties: {
+          label: { type: Type.STRING },
+          detail: { type: Type.STRING },
+        },
+      },
+    },
+    interactiveHint: { type: Type.STRING },
+  },
+};
+
+const VISUAL_SCENE_GUIDE = `PANDUAN SPESIFIKASI VISUAL KANVAS (HTML5 <canvas> BelajarKuy):
+Pilih "kind" yang paling membantu siswa MEMBAYANGKAN konsep secara visual:
+- 'geometry_2d': Bangun datar. Isi shapeName: 'segitiga_siku' | 'segitiga' | 'persegi' | 'persegi_panjang' | 'lingkaran' | 'trapesium' | 'jajar_genjang' | 'belah_ketupat', plus dimensions & backdrop: 'blueprint'.
+- 'geometry_3d': Bangun ruang 3D interaktif. Isi shapeName: 'kubus' | 'balok' | 'tabung' | 'kerucut' | 'bola' | 'limas' | 'prisma', plus dimensions & backdrop: 'blueprint'.
+- 'coordinate_graph': Grafik fungsi / ekonomi. Isi graphType: 'linear' | 'quadratic' | 'sine' | 'supply_demand' | 'growth' dan graphFormula.
+- 'physics_diagram': Simulasi fisika. Isi physicsScenario: 'newton_push' | 'inclined_plane' | 'gravity_fall' | 'circuit' | 'wave' | 'lever', backdrop: 'lab'.
+- 'atom_molecule': Struktur atom/kimia (atomProtons, atomElectrons, backdrop: 'lab').
+- 'cell_biology': Organel sel biologi (backdrop: 'lab').
+- 'solar_system': Orbit tata surya/astronomi (backdrop: 'space').
+- 'science_cycle' atau 'flow_chart': Siklus alam/proses kronologis 3–6 tahap di cycleSteps (mis. fotosintesis, daur air, metamorfosis, alur peristiwa).
+- 'bar_chart': Perbandingan data/statistik nyata pada chartBars (label, value, unit).
+- 'character_scene': Adegan karakter tokoh cerita, IPS, Sejarah, PPKn, Bahasa, atau analogi sehari-hari. Isi characters (x: 15..85, y: 55..75; role: 'student'|'teacher'|'mentor'|'scientist'|'historical'|'farmer'|'astronaut'|'robot'; pose: 'explaining'|'thinking'|'pointing'|'happy'|'walking'; prop: 'book'|'globe'|'flask'|'calculator'|'apple'|'scale'|'scroll'|'none'; speech singkat max 6 kata) dan boleh tambah primitives/annotations!
+- 'custom_primitives': Diagram bebas memakai primitives (x,y dalam 10..90; shape: 'rect'|'rounded_rect'|'circle'|'ellipse'|'triangle'|'line'|'arrow'|'text'; label).`;
+
 export interface ProcessedDocumentPayload {
   title: string;
   subject: string;
@@ -272,6 +682,7 @@ export interface ProcessedDocumentPayload {
   mindMap: {
     center: string;
     branches: Array<{ title: string; children: string[] }>;
+    visualScenes?: VisualSceneSpec[];
   };
   references: Array<{ section: string; excerpt: string }>;
 }
@@ -316,8 +727,9 @@ ATURAN KUALITAS PEMBAHASAN & RANGKUMAN:
    5. Kesalahan yang Sering Terjadi
    [1–2 jebakan umum beserta cara menghindarinya]
 4. Bedakan kutipan isi dokumen sumber (di sourceExcerpt & references) dengan penjelasan AI (di summary & deepExplanation). Jangan mengarang kutipan dokumen yang tidak ada.
-5. Wajib isi SEMUA field JSON: 3–5 learningObjectives, 3–5 concepts, 5–7 flashcards tanya-jawab singkat, 3–4 cabang mindMap, 2–3 references, dan 3–5 tags.
-6. Sesuaikan bahasa dengan jenjang pendidikan: ${input.educationLevel || 'Umum'}.
+5. Wajib isi SEMUA field JSON: 3–5 learningObjectives, 3–5 concepts, 5–7 flashcards tanya-jawab singkat, 3–4 cabang mindMap, 1–2 visualScenes di dalam mindMap.visualScenes agar materi terbayang secara visual, 2–3 references, dan 3–5 tags.
+6. ${VISUAL_SCENE_GUIDE}
+7. Sesuaikan bahasa dengan jenjang pendidikan: ${input.educationLevel || 'Umum'}.
 ${PLAIN_READABLE_STYLE}`;
 
   const hasBinaryAttachment = Boolean(input.fileBuffer && input.mimeType);
@@ -401,7 +813,7 @@ ${PLAIN_READABLE_STYLE}`;
       },
       mindMap: {
         type: Type.OBJECT,
-        required: ['center', 'branches'],
+        required: ['center', 'branches', 'visualScenes'],
         properties: {
           center: { type: Type.STRING },
           branches: {
@@ -417,6 +829,10 @@ ${PLAIN_READABLE_STYLE}`;
                 },
               },
             },
+          },
+          visualScenes: {
+            type: Type.ARRAY,
+            items: VISUAL_SCENE_SCHEMA,
           },
         },
       },
@@ -459,11 +875,11 @@ ${PLAIN_READABLE_STYLE}`;
               parts: [
                 ...parts,
                 {
-                  text: `${promptText}\n\nKembalikan HANYA JSON valid dengan key: title, subject, educationLevel, language, summary, deepExplanation, sourceExcerpt, learningObjectives (string[]), concepts ([{label,definition,formula,relatedLabels}]), tags (string[]), flashcards ([{front,back}]), mindMap ({center,branches:[{title,children}]}), references ([{section,excerpt}]).`,
+                  text: `${promptText}\n\nKembalikan HANYA JSON valid dengan key: title, subject, educationLevel, language, summary, deepExplanation, sourceExcerpt, learningObjectives (string[]), concepts ([{label,definition,formula,relatedLabels}]), tags (string[]), flashcards ([{front,back}]), mindMap ({center,branches:[{title,children}],visualScenes:[{kind,title,subtitle,backdrop,shapeName,dimensions,graphType,graphFormula,physicsScenario,cycleSteps,chartBars,characters,primitives,annotations}]}), references ([{section,excerpt}]).`,
                 },
               ],
             }
-          : `${promptText}\n\nKembalikan HANYA JSON valid dengan key: title, subject, educationLevel, language, summary, deepExplanation, sourceExcerpt, learningObjectives (string[]), concepts ([{label,definition,formula,relatedLabels}]), tags (string[]), flashcards ([{front,back}]), mindMap ({center,branches:[{title,children}]}), references ([{section,excerpt}]).`,
+          : `${promptText}\n\nKembalikan HANYA JSON valid dengan key: title, subject, educationLevel, language, summary, deepExplanation, sourceExcerpt, learningObjectives (string[]), concepts ([{label,definition,formula,relatedLabels}]), tags (string[]), flashcards ([{front,back}]), mindMap ({center,branches:[{title,children}],visualScenes:[{kind,title,subtitle,backdrop,shapeName,dimensions,graphType,graphFormula,physicsScenario,cycleSteps,chartBars,characters,primitives,annotations}]}), references ([{section,excerpt}]).`,
         config: {
           systemInstruction,
           responseMimeType: 'application/json',
@@ -563,6 +979,15 @@ ${PLAIN_READABLE_STYLE}`;
                     }))
                     .slice(0, 15)
                 : [],
+              ...(Array.isArray(rawParsed.mindMap.visualScenes)
+                ? (() => {
+                    const validScenes = rawParsed.mindMap.visualScenes
+                      .map((vs) => sanitizeServerVisualScene(vs))
+                      .filter((vs): vs is VisualSceneSpec => Boolean(vs))
+                      .slice(0, 3);
+                    return validScenes.length > 0 ? { visualScenes: validScenes } : {};
+                  })()
+                : {}),
             }
           : { center: cleanTitle, branches: [] },
       references: Array.isArray(rawParsed.references)
@@ -606,10 +1031,12 @@ export async function generateTutorReply(params: {
   documentContext?: string;
   memoryContext?: string;
   educationLevel?: string;
-}): Promise<string> {
+  includeVisual?: boolean;
+}): Promise<{ reply: string; visualScene?: VisualSceneSpec }> {
   const start = Date.now();
+  const wantsVisual = params.includeVisual !== false;
 
-  const systemInstruction = `${PERSONA_PROMPTS[params.persona] || PERSONA_PROMPTS.bu_elina}
+  const baseSystem = `${PERSONA_PROMPTS[params.persona] || PERSONA_PROMPTS.bu_elina}
 
 ${MODE_PROMPTS[params.mode] || MODE_PROMPTS.step_by_step}
 
@@ -625,6 +1052,16 @@ Prinsip Pedagogi & Gaya Chat BelajarKuy:
 - Jawab SINGKAT, PADAT, LANGSUNG KE INTI (maksimal 2-3 paragraf pendek atau 3-5 poin singkat) agar nyaman dibaca di chat.
 - Tutup dengan 1 pertanyaan cek pemahaman singkat jika relevan.
 ${PLAIN_READABLE_STYLE}`;
+
+  const systemInstruction = wantsVisual
+    ? `${baseSystem}
+
+ATURAN VISUALISASI KANVAS DALAM PENJELASAN:
+- Kembalikan JSON dengan field: "reply" (teks jawaban chatmu), "hasVisual" (boolean), dan "visualScene" (objek visual untuk HTML5 Canvas).
+- Setel "hasVisual": true dan isi "visualScene" SETIAP KALI kamu menjelaskan materi, konsep, rumus, bangun datar/ruang, grafik, peristiwa sejarah/IPS, tokoh/karakter, atau contoh soal agar siswa bisa langsung membayangkan secara visual!
+- Setel "hasVisual": false HANYA jika pesan siswa sekadar sapaan singkat ("halo", "terima kasih", "siap", "ok") yang tidak butuh ilustrasi.
+${VISUAL_SCENE_GUIDE}`
+    : baseSystem;
 
   const safeHistory = Array.isArray(params.history) ? params.history : [];
   const conversationContents = [
@@ -642,27 +1079,144 @@ ${PLAIN_READABLE_STYLE}`;
   ];
 
   try {
-    const { response, modelUsed } = await generateWithResilience({
-      contents: conversationContents,
-      config: {
-        systemInstruction,
-      },
-    });
+    if (!wantsVisual) {
+      const { response, modelUsed } = await generateWithResilience({
+        contents: conversationContents,
+        config: { systemInstruction },
+      });
 
-    const rawReply = response.text?.trim() || 'Maaf, coba ulangi pertanyaanmu ya agar aku bisa menjelaskan lebih baik.';
-    const text = cleanReadableMathText(rawReply);
+      const rawReply = response.text?.trim() || 'Maaf, coba ulangi pertanyaanmu ya agar aku bisa menjelaskan lebih baik.';
+      const text = cleanReadableMathText(rawReply);
+      recordTelemetry({
+        endpoint: '/api/ai/tutor-chat',
+        model: modelUsed,
+        latencyMs: Date.now() - start,
+        estimatedTokens: Math.round((params.message.length + text.length) / 4),
+        success: true,
+      });
+      return { reply: text };
+    }
+
+    let raw = '';
+    let modelUsed = PRIMARY_MODEL;
+    try {
+      const attempt = await generateWithResilience({
+        contents: conversationContents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            required: ['reply', 'hasVisual'],
+            properties: {
+              reply: { type: Type.STRING },
+              hasVisual: { type: Type.BOOLEAN },
+              visualScene: VISUAL_SCENE_SCHEMA,
+            },
+          },
+        },
+      });
+      modelUsed = attempt.modelUsed;
+      raw = (attempt.response.text ?? '').trim();
+    } catch {
+      const fallbackAttempt = await generateWithResilience({
+        contents: conversationContents,
+        config: {
+          systemInstruction: `${systemInstruction}\nKembalikan JSON valid berisi { "reply": string, "hasVisual": boolean, "visualScene"?: object }.`,
+          responseMimeType: 'application/json',
+        },
+      });
+      modelUsed = fallbackAttempt.modelUsed;
+      raw = (fallbackAttempt.response.text ?? '').trim();
+    }
+
+    const parsed = safeParseJson<{
+      reply?: string;
+      hasVisual?: boolean;
+      visualScene?: unknown;
+    }>(raw, {});
+
+    const cleanReply =
+      cleanReadableMathText(parsed.reply || (!raw.startsWith('{') ? raw : '')) ||
+      'Maaf, coba ulangi pertanyaanmu ya agar aku bisa menjelaskan lebih baik.';
+    const visualScene =
+      parsed.hasVisual && parsed.visualScene ? sanitizeServerVisualScene(parsed.visualScene) : undefined;
+
     recordTelemetry({
       endpoint: '/api/ai/tutor-chat',
       model: modelUsed,
       latencyMs: Date.now() - start,
-      estimatedTokens: Math.round((params.message.length + text.length) / 4),
+      estimatedTokens: Math.round((params.message.length + cleanReply.length) / 4),
       success: true,
     });
-    return text;
+    return { reply: cleanReply, visualScene };
   } catch (error) {
     recordTelemetry({
       endpoint: '/api/ai/tutor-chat',
       model: PRIMARY_MODEL,
+      latencyMs: Date.now() - start,
+      estimatedTokens: 0,
+      success: false,
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+export async function generateVisualSceneForTopic(params: {
+  title: string;
+  subject?: string;
+  context?: string;
+  educationLevel?: string;
+}): Promise<VisualSceneSpec> {
+  const start = Date.now();
+  const safeTitle = params.title.trim().slice(0, 200) || 'Materi Belajar';
+  const safeSubject = (params.subject || 'Umum').trim().slice(0, 80);
+  const safeContext = (params.context || '').trim().slice(0, 3500);
+
+  const systemInstruction = `Kamu adalah Perancang Visual Edukatif BelajarKuy.
+Tugasmu merancang SATU spesifikasi visual HTML5 <canvas> paling efektif untuk membantu siswa (${params.educationLevel || 'Pelajar Indonesia'}) MEMBAYANGKAN konsep secara konkret — bukan sekadar teks!
+${VISUAL_SCENE_GUIDE}
+${PLAIN_READABLE_STYLE}`;
+
+  const prompt = `Topik/Judul: ${safeTitle}
+Mata Pelajaran: ${safeSubject}
+${safeContext ? `Ringkasan/Penjelasan Materi:\n${safeContext}` : ''}
+
+Rancang 1 objek JSON VisualSceneSpec yang langsung memperjelas gambaran visual materi di atas (gunakan bangun datar/3D jika geometri, diagram gaya/listrik/gelombang jika fisika, atom/sel/tata surya/siklus jika IPA, grafik jika fungsi/ekonomi, atau karakter+adegan/diagram jika IPS, sejarah, bahasa, atau cerita).`;
+
+  try {
+    const { response, modelUsed } = await generateWithResilience(
+      {
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: VISUAL_SCENE_SCHEMA,
+        },
+      },
+      { preferFastModel: true }
+    );
+
+    const raw = (response.text ?? '{}').trim();
+    const parsed = safeParseJson<unknown>(raw, {});
+    const sanitized = sanitizeServerVisualScene(parsed);
+    if (!sanitized) {
+      throw new Error('Model tidak mengembalikan spesifikasi visual yang valid.');
+    }
+
+    recordTelemetry({
+      endpoint: '/api/ai/visualize-topic',
+      model: modelUsed,
+      latencyMs: Date.now() - start,
+      estimatedTokens: Math.round((prompt.length + raw.length) / 4),
+      success: true,
+    });
+    return sanitized;
+  } catch (error) {
+    recordTelemetry({
+      endpoint: '/api/ai/visualize-topic',
+      model: FAST_MODEL,
       latencyMs: Date.now() - start,
       estimatedTokens: 0,
       success: false,

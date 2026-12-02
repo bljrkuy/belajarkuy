@@ -470,29 +470,18 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isVerified() && isOwner(userId) &&
-        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == userId &&
         incoming().role == 'user' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isVerified() &&
-        isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
             isOwner(userId) &&
-            incoming().role == existing().role &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'username', 'educationLevel', 'gradeOrSemester',
-              'city', 'regency', 'province', 'bio', 'avatarUrl', 'theme',
-              'xp', 'level', 'streakDays', 'longestStreak', 'lastActiveDate',
-              'totalStudyMinutes', 'totalDocuments', 'totalQuizzes',
-              'onboardingCompleted', 'soundEnabled', 'hidePublicIdentity',
-              'lastDailyRewardDate', 'lastWeeklyRewardWeek',
-              'activeProfileTheme', 'ownedProfileThemes',
-              'diagnostic', 'badges', 'updatedAt'
-            ])
+            incoming().role == existing().role
           )
         );
       allow delete: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin());
