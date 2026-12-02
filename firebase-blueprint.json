@@ -1,0 +1,423 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe learner profile, diagnostic preferences, and gamification state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_.-]+$" },
+        "studentId": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "educationLevel": { "type": "string", "enum": ["SD", "SMP", "SMA", "Perguruan Tinggi"] },
+        "gradeOrSemester": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "regency": { "type": "string", "maxLength": 80 },
+        "province": { "type": "string", "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "theme": { "type": "string", "enum": ["dark-blue", "red", "dark", "light"] },
+        "role": { "type": "string", "enum": ["user", "moderator", "admin", "super_admin"] },
+        "xp": { "type": "integer" },
+        "level": { "type": "string", "maxLength": 40 },
+        "streakDays": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "lastActiveDate": { "type": "string", "maxLength": 20 },
+        "totalStudyMinutes": { "type": "integer" },
+        "totalDocuments": { "type": "integer" },
+        "totalQuizzes": { "type": "integer" },
+        "onboardingCompleted": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "hidePublicIdentity": { "type": "boolean" },
+        "diagnostic": { "type": "object" },
+        "badges": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "username", "studentId", "role", "xp", "level", "streakDays", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated user PII such as email, optional birth day/month, institution, and privacy controls.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "birthDayMonth": { "type": "string", "maxLength": 20 },
+        "institution": { "type": "string", "maxLength": 120 },
+        "emailNotifications": { "type": "boolean" },
+        "marketingOptIn": { "type": "boolean" },
+        "studyReminderTime": { "type": "string", "maxLength": 10 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public-safe leaderboard snapshot entry segmented by regency, city, and province.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "city": { "type": "string", "maxLength": 80 },
+        "regency": { "type": "string", "maxLength": 80 },
+        "province": { "type": "string", "maxLength": 80 },
+        "xp": { "type": "integer" },
+        "weeklyXp": { "type": "integer" },
+        "monthlyXp": { "type": "integer" },
+        "level": { "type": "string", "maxLength": 40 },
+        "badgesCount": { "type": "integer" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "xp", "level", "isPublic", "updatedAt"]
+    },
+    "KnowledgeDocument": {
+      "title": "KnowledgeDocument",
+      "description": "Processed learning document stored in a user's private Knowledge Vault.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "educationLevel": { "type": "string", "maxLength": 40 },
+        "language": { "type": "string", "maxLength": 40 },
+        "sourceType": { "type": "string", "enum": ["pdf", "docx", "pptx", "xlsx", "image", "text", "topic"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileSize": { "type": "integer" },
+        "summary": { "type": "string", "maxLength": 12000 },
+        "deepExplanation": { "type": "string", "maxLength": 25000 },
+        "sourceExcerpt": { "type": "string", "maxLength": 15000 },
+        "learningObjectives": { "type": "array" },
+        "concepts": { "type": "array" },
+        "tags": { "type": "array" },
+        "flashcards": { "type": "array" },
+        "mindMap": { "type": "object" },
+        "references": { "type": "array" },
+        "masteryScore": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "subject", "sourceType", "summary", "createdAt", "updatedAt"]
+    },
+    "KnowledgeNode": {
+      "title": "KnowledgeNode",
+      "description": "Node in a user's personal Knowledge Graph linking concepts across documents.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "definition": { "type": "string", "maxLength": 1000 },
+        "formula": { "type": "string", "maxLength": 300 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "relatedLabels": { "type": "array" },
+        "mastery": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "subject", "mastery", "createdAt"]
+    },
+    "AiMemoryItem": {
+      "title": "AiMemoryItem",
+      "description": "Structured AI Learning Memory record that users can inspect and edit.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "understoodConcepts": { "type": "string", "maxLength": 2000 },
+        "needsPractice": { "type": "string", "maxLength": 2000 },
+        "recommendedAction": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subject", "topic", "understoodConcepts", "needsPractice", "updatedAt"]
+    },
+    "TutorSession": {
+      "title": "TutorSession",
+      "description": "AI Tutor conversation metadata for Bu Elina or Kak Handi.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "persona": { "type": "string", "enum": ["bu_elina", "kak_handi"] },
+        "mode": { "type": "string", "enum": ["super_simple", "step_by_step", "deep_learning", "analogy", "academic", "socratic", "practical"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "roomFeature": { "type": "string", "enum": ["tutor", "debate", "research", "real_life"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "persona", "mode", "title", "createdAt", "updatedAt"]
+    },
+    "TutorMessage": {
+      "title": "TutorMessage",
+      "description": "Individual message inside an AI Tutor session.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sender": { "type": "string", "enum": ["user", "ai"] },
+        "persona": { "type": "string", "enum": ["bu_elina", "kak_handi"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "sender", "content", "createdAt"]
+    },
+    "QuizRecord": {
+      "title": "QuizRecord",
+      "description": "Adaptive quiz and evaluation record with diagnostic feedback.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quizType": { "type": "string", "enum": ["daily", "weekly", "topic", "chapter", "random", "practice_exam", "hots", "essay"] },
+        "difficulty": { "type": "string", "enum": ["Mudah", "Sedang", "Sulit", "HOTS"] },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "questions": { "type": "array" },
+        "answers": { "type": "object" },
+        "score": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "diagnosticFeedback": { "type": "string", "maxLength": 5000 },
+        "weakConcepts": { "type": "array" },
+        "status": { "type": "string", "enum": ["in_progress", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "subject", "quizType", "difficulty", "questions", "status", "createdAt"]
+    },
+    "StudySchedule": {
+      "title": "StudySchedule",
+      "description": "Smart learning schedule and spaced repetition task.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "scheduledDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "scheduledTime": { "type": "string", "maxLength": 10 },
+        "durationMinutes": { "type": "integer" },
+        "kind": { "type": "string", "enum": ["daily_target", "spaced_repetition", "weekly_eval", "custom"] },
+        "repetitionIntervalDays": { "type": "integer" },
+        "confidence": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "subject", "scheduledDate", "durationMinutes", "kind", "completed", "createdAt", "updatedAt"]
+    },
+    "UserNote": {
+      "title": "UserNote",
+      "description": "Personal study note attached to a document or standalone topic.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 15000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "content", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Internal learning, reward, community, or system notification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["reminder", "reward", "certificate", "community", "analysis", "system"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "body", "category", "read", "createdAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Verified digital consistency certificate issued for meaningful learning milestones.",
+      "type": "object",
+      "properties": {
+        "certId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "studentId": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "achievementTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "totalActivities": { "type": "integer" },
+        "issuedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["certId", "uid", "recipientName", "studentId", "periodLabel", "achievementTitle", "totalActivities", "issuedAt"]
+    },
+    "CommunityRoom": {
+      "title": "CommunityRoom",
+      "description": "Subject-based public learning channel.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "name", "subject", "isPublic", "createdAt"]
+    },
+    "CommunityMessage": {
+      "title": "CommunityMessage",
+      "description": "Message in a public community learning room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorLevel": { "type": "string", "maxLength": 40 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "isAiAssistant": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "roomId", "authorName", "content", "isAiAssistant", "isDeleted", "likesCount", "createdAt"]
+    },
+    "MessageReport": {
+      "title": "MessageReport",
+      "description": "Moderation report for inappropriate community behavior.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "roomId", "messageId", "reason", "status", "createdAt"]
+    },
+    "ReviewItem": {
+      "title": "ReviewItem",
+      "description": "User rating, review, criticism, or bug report.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorLevel": { "type": "string", "maxLength": 40 },
+        "rating": { "type": "integer" },
+        "category": { "type": "string", "enum": ["pengalaman", "saran", "kritik", "bug"] },
+        "content": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "adminResponse": { "type": "string", "maxLength": 1000 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "authorName", "rating", "category", "content", "isPublic", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Platform-wide announcement or FAQ managed by admins.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "kind": { "type": "string", "enum": ["announcement", "faq"] },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "kind", "isPublished", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Administrative action and AI telemetry audit entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Primary learner profile and gamification metrics isolated per user."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII subcollection accessible only to the owner and admins."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/KnowledgeDocument" },
+      "description": "Private Knowledge Vault documents isolated strictly to the document owner."
+    },
+    "/users/{userId}/knowledgeNodes/{nodeId}": {
+      "schema": { "$ref": "#/entities/KnowledgeNode" },
+      "description": "Personal Knowledge Graph concept nodes owned by the user."
+    },
+    "/users/{userId}/aiMemory/{memoryId}": {
+      "schema": { "$ref": "#/entities/AiMemoryItem" },
+      "description": "User-inspectable AI Learning Memory records."
+    },
+    "/users/{userId}/tutorSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TutorSession" },
+      "description": "AI Tutor conversation sessions with Bu Elina and Kak Handi."
+    },
+    "/users/{userId}/tutorSessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/TutorMessage" },
+      "description": "Messages belonging to an AI Tutor session."
+    },
+    "/users/{userId}/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/QuizRecord" },
+      "description": "User quizzes, answers, and AI diagnostic feedback."
+    },
+    "/users/{userId}/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/StudySchedule" },
+      "description": "Spaced repetition and study schedule items."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/UserNote" },
+      "description": "Personal study notes."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User notification center entries."
+    },
+    "/leaderboardEntries/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public-safe regional leaderboard projection without PII."
+    },
+    "/certificates/{certId}": {
+      "schema": { "$ref": "#/entities/Certificate" },
+      "description": "Verifiable consistency certificates."
+    },
+    "/communityRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CommunityRoom" },
+      "description": "Public subject-based community learning channels."
+    },
+    "/communityRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CommunityMessage" },
+      "description": "Community learning room discussion messages."
+    },
+    "/messageReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MessageReport" },
+      "description": "Community moderation reports."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewItem" },
+      "description": "User feedback, ratings, suggestions, and bug reports."
+    },
+    "/announcements/{annId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin announcements and FAQs."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Admin audit trail and AI monitoring summaries."
+    }
+  }
+}

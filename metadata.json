@@ -1,0 +1,6 @@
+{
+  "name": "BelajarKuy",
+  "description": "Ekosistem pembelajaran berbasis AI untuk SD, SMP, SMA, hingga perguruan tinggi — No One Is Left Behind.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
