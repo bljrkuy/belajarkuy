@@ -10,6 +10,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { DiagnosticOnboarding } from './components/DiagnosticOnboarding';
 import { DashboardLayout } from './components/DashboardLayout';
+import { InstagramFollowPrompt } from './components/InstagramFollowPrompt';
 import {
   formatFirestoreTime,
   subscribeUserCollection,
@@ -289,6 +290,7 @@ function BelajarKuyShell() {
         />
       )}
       {activeRoute === 'admin' && <AdminDashboardPage />}
+      <InstagramFollowPrompt />
     </DashboardLayout>
   );
 }

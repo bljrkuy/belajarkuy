@@ -289,6 +289,28 @@ export function DashboardLayout({
                       </button>
                     ))
                   )}
+                  <div className="pt-2 mt-1 border-t bk-border px-2 flex items-center justify-between gap-2 text-[11px] bk-text-muted">
+                    <span>Follow Instagram:</span>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href="https://www.instagram.com/bukhrrhndi/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-cyan-400 hover:underline font-medium"
+                      >
+                        @bukhrrhndi
+                      </a>
+                      <span aria-hidden="true">·</span>
+                      <a
+                        href="https://www.instagram.com/belajarkuy.id/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-cyan-400 hover:underline font-medium"
+                      >
+                        @belajarkuy.id
+                      </a>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
