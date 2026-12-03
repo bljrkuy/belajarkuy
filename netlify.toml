@@ -1,0 +1,12 @@
+[build]
+  command = "bun run build"
+  publish = "dist"
+
+# The API (/api/*) and community WebSocket (/ws/*) run on the Netlify Server
+# defined in netlify/server/index.ts. No SPA catch-all rewrite is needed because
+# the app does not use path-based routing, and one would swallow API requests.
+
+[dev]
+  command = "bunx vite"
+  targetPort = 5173
+  framework = "#custom"

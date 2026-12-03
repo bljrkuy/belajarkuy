@@ -6,20 +6,17 @@ import {
   type GenerateContentResponse,
 } from '@google/genai';
 
+// On Netlify, AI Gateway injects GEMINI_API_KEY and GOOGLE_GEMINI_BASE_URL at
+// runtime, and the SDK picks them up automatically. Elsewhere (local/Fly), set
+// GEMINI_API_KEY yourself.
+let aiClient: GoogleGenAI | null = null;
 function createAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error('GEMINI_API_KEY belum dikonfigurasi di Secrets server.');
-  }
-  return new GoogleGenAI({
-    apiKey,
+  aiClient ??= new GoogleGenAI({
     httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
       timeout: 45_000,
     },
   });
+  return aiClient;
 }
 
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
